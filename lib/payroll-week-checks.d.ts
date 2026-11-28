@@ -5,6 +5,7 @@ export declare const LONG_ENTRY_HOURS: number
 export declare const LONG_DAY_HOURS: number
 export declare const OVERLAP_TOLERANCE_MINUTES: number
 
+export declare function isRealDate(value: unknown): boolean
 export declare function addDaysIso(date: string, days: number): string
 export declare function sundayOf(date: string): string
 export declare function weekDates(weekStart: string): string[]

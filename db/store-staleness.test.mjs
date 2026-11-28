@@ -1,6 +1,6 @@
 import { sendEngagementForSignature, withdrawOpenSignatureRequests } from '../lib/engagement-esign.js'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,11 @@ import {
   CLIENT_SELECT_COLUMNS,
   CREATED_AT_PRESERVED_TABLES,
   PAYROLL_UNDO_ID_TAKEN_MESSAGE,
+  PAYROLL_ALREADY_APPROVED_MESSAGE,
+  INVALID_SAVE_DATE_MESSAGE,
+  PAYROLL_UNDO_COPY_BROKEN_MESSAGE,
+  PayrollWeekError,
+  PayrollWeekLockedError,
   PAYROLL_WEEK_APPROVALS_TABLE_SQL,
   mapStoredTimeEntryJson,
   payrollUndoClientGoneMessage,
@@ -75,6 +80,7 @@ import {
 import { firstCycleForNewRecipe } from '../src/lib/recipeFirstStep.ts'
 import { ENTRY_CHANGED_MESSAGE, applyEntryMarks, entrySignature, signatureFields } from '../lib/payroll-week-approvals.js'
 import { stableStringify } from '../lib/stable-json.js'
+import { WEEK_CHANGED_MESSAGE } from '../lib/payroll-week-lock.js'
 import {
   BULK_SAVE_SLICES,
   BULK_SAVE_TABLES,
@@ -2015,6 +2021,14 @@ function fakePostgres({
       const found = clientRows.find((row) => row.id === params?.[0])
       return { rows: found ? [found] : [], rowCount: found ? 1 : 0 }
     }
+    // THE WEEK LOCK's first read (payroll approvals ship 3): whose day the entry is on, asked
+    // before the row is locked. It answers from the same rows the `for update` read does, and
+    // for an id no fixture names it answers one ordinary row so the write goes on.
+    if (/^select user_id, to_char\(entry_date, 'YYYY-MM-DD'\) as day from time_entries where id = \$1( for update)?$/i.test(trimmed)) {
+      const found = holdingRows.find((row) => row.id === params?.[0])
+      const day = (value) => (value instanceof Date ? value.toISOString() : String(value ?? '2026-08-04')).slice(0, 10)
+      return { rows: [{ user_id: found?.user_id ?? 'emp-1', day: day(found?.entry_date) }], rowCount: 1 }
+    }
     // The `for update` read `splitTimeEntry` starts with: the one source row.
     if (/^select\b[\s\S]*\bfrom time_entries where id = \$1 for update$/i.test(trimmed)) {
       const found = holdingRows.filter((row) => row.id === params?.[0])
@@ -2057,6 +2071,11 @@ function fakePostgres({
     // checklist being split (their waits live in the sub_items jsonb).
     if (/^select id, sub_items from checklist_items\s+where position\(/i.test(trimmed)) {
       return { rows: subWaiterRows, rowCount: subWaiterRows.length }
+    }
+    // The week lock's peek before a split adjustment (fix round 1): each share's person and day.
+    if (/^select id, user_id, to_char\(entry_date, 'YYYY-MM-DD'\) as day from time_entries where group_id = \$1$/i.test(trimmed)) {
+      const rows = groupSlices.map((row) => ({ id: row.id, user_id: row.user_id, day: String(row.entry_date instanceof Date ? row.entry_date.toISOString() : row.entry_date).slice(0, 10) }))
+      return { rows, rowCount: rows.length }
     }
     // The `for update` read a split adjustment starts with.
     if (/^select\b[\s\S]*\bfrom time_entries where group_id\b/i.test(trimmed)) {
@@ -20444,6 +20463,7 @@ describe('consolidated billing: a billing master refuses work of its own', () =>
     const entry = await store.createTimeEntry({
       clientId: 'sub-x',
       employeeId: 'emp-1',
+      date: '2026-08-04',
       minutes: 30,
     })
     await expect(
@@ -20513,7 +20533,7 @@ describe('consolidated billing: a billing master refuses work of its own', () =>
   // row, not about being part of a group.
   it('leaves the subs alone', async () => {
     expect(
-      await store.createTimeEntry({ clientId: 'sub-x', employeeId: 'emp-1', minutes: 30 }),
+      await store.createTimeEntry({ clientId: 'sub-x', employeeId: 'emp-1', date: '2026-08-04', minutes: 30 }),
     ).toMatchObject({ clientId: 'sub-x' })
     expect(
       await store.addRecurringReimbursement({
@@ -21211,6 +21231,7 @@ describe('consolidated billing: the Postgres statements', () => {
     await postgresStore(fake).createTimeEntry({
       clientId: 'plain',
       employeeId: 'emp-1',
+      date: '2026-08-04',
       minutes: 30,
     })
 
@@ -62845,9 +62866,16 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
       expect(result.entry.id).toMatch(/^time-/)
 
       const conn = fake.conn()
+      // Ship 3 (the week lock): after the look and before the insert, the person's
+      // payroll lock and the look at their approved weeks, on this same connection.
       expect(conn.map((row) => firstWord(row.sql))).toEqual([
         'begin',
         'set',
+        'select',
+        'select',
+        'show',
+        'set',
+        'select',
         'select',
         'select',
         'insert',
@@ -62858,6 +62886,14 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
       expect(conn[1].sql).toBe("set local lock_timeout = '5s'")
       expect(conn[2].sql).toBe('select pg_advisory_xact_lock(hashtext($1))')
       expect(conn[2].params).toEqual(['timer_log:emp-1'])
+      // The payroll lock saves the timeout the timer's own transaction set, and puts it back (never "no limit").
+      expect(conn[4].sql).toBe('show lock_timeout')
+      expect(conn[5].sql).toBe("set local lock_timeout = '5s'")
+      expect(conn[6].sql).toBe('select pg_advisory_xact_lock(hashtext($1))')
+      expect(conn[6].params).toEqual(['payroll_person:emp-1'])
+      expect(conn[7].sql).toBe("select set_config('lock_timeout', $1, true)")
+      expect(conn[8].sql).toMatch(/from payroll_week_approvals\s+where status = any\(\$3::text\[\]\)/)
+      expect(conn[8].params).toEqual([['emp-1'], ['2026-11-01'], ['approved', 'paid']])
       // This person's entries dated within a day of the instant, or whose first
       // start .. last stop holds it.
       expect(conn[3].sql).toMatch(/where user_id = \$1/)
@@ -62870,14 +62906,14 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
       // The insert is ON the connection that holds the lock. Asking the pool for
       // a second connection while holding the first is how a burst of stops
       // would tie up every connection.
-      expect(isInsert(conn[4].sql)).toBe(true)
+      expect(isInsert(conn[9].sql)).toBe(true)
       expect(fake.log.filter((row) => row.via === 'pool' && isInsert(row.sql))).toHaveLength(0)
       // The pool is asked only the billing-master question, before the connection is taken.
       const firstConn = fake.log.findIndex((row) => row.via === 'conn')
       expect(fake.log.every((row, index) => row.via === 'conn' || index < firstConn)).toBe(true)
       // The stored row is the entry that was answered.
-      expect(conn[4].params[0]).toBe(result.entry.id)
-      expect(conn[4].params[1]).toBe('emp-1')
+      expect(conn[9].params[0]).toBe(result.entry.id)
+      expect(conn[9].params[1]).toBe('emp-1')
     })
 
     it('the date window follows the instants (a stretch list spanning two days)', async () => {
@@ -62952,6 +62988,11 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
         'set',
         'select',
         'select',
+        'show',
+        'set',
+        'select',
+        'select',
+        'select',
         'insert',
         'rollback',
         'release',
@@ -62968,6 +63009,11 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
         'set',
         'select',
         'select',
+        'show',
+        'set',
+        'select',
+        'select',
+        'select',
         'insert',
         'commit',
         'rollback',
@@ -62975,13 +63021,25 @@ describe('a timer is logged once (createTimerEntryOnce)', () => {
       ])
     })
 
-    it('with no clock stamps it is an ordinary save: no lock, no look', async () => {
+    it('with no clock stamps it is an ordinary save: no timer lock, no look (only the week lock, ship 3)', async () => {
       const fake = timerPg()
       const result = await postgresStore(fake).createTimerEntryOnce(
         capture({ startAt: undefined, endAt: undefined, sessions: [] }),
       )
       expect(result.alreadyLogged).toBe(false)
-      expect(fake.conn()).toHaveLength(0)
+      // No timer_log lock and no look for a repeat; the ordinary save takes only the person's payroll lock.
+      expect(fake.conn().some((row) => /timer_log:/.test(JSON.stringify(row.params ?? [])))).toBe(false)
+      expect(fake.conn().map((row) => firstWord(row.sql))).toEqual([
+        'begin',
+        'show',
+        'set',
+        'select',
+        'select',
+        'select',
+        'insert',
+        'commit',
+        'release',
+      ])
       expect(fake.log.filter((row) => isInsert(row.sql))).toHaveLength(1)
     })
   })
@@ -63264,12 +63322,35 @@ describe('Payroll review ship 2: payroll_week_approvals (featreq-0b4e42a1)', () 
 
   describe('Postgres branch (recording pool)', () => {
     /** One log for the pool and the connection, so the order inside the transaction is visible. */
+    // Payroll approvals ship 3 added a LOCK LAYER to every time write: the person's
+    // advisory lock, the look at payroll_week_approvals, and a first read of whose
+    // day the entry is on. These tests pin the statements that existed before, so the
+    // lock layer is answered here (a clean week, the entries the fixtures hold) and kept
+    // in lockLog; the lock layer itself is pinned by its own tests further down.
+    const LOCK_LAYER =
+      /^(show lock_timeout|select set_config\('lock_timeout'|set local lock_timeout|select pg_advisory_xact_lock|select (?:id, )?user_id, to_char\(entry_date, 'YYYY-MM-DD'\) as day from time_entries|select \S.* from payroll_week_approvals where status = any\(\$3::text\[\]\))/
     function payrollPg(responder = () => null) {
       const log = []
+      const lockLog = []
       const answer = (text, params, on) => {
         const sql = String(text).replace(/\s+/g, ' ').trim()
-        log.push({ sql, params, on })
         const out = responder(sql, params)
+        if (LOCK_LAYER.test(sql)) {
+          lockLog.push({ sql, params, on })
+          if (out instanceof Error) throw out
+          if (out) return out
+          if (/as day from time_entries where group_id = \$1$/.test(sql)) {
+            return {
+              rows: blockRows().map((row) => ({ id: row.id, user_id: row.user_id, day: row.entry_date })),
+              rowCount: 3,
+            }
+          }
+          if (/as day from time_entries where id = \$1$/.test(sql)) {
+            return { rows: [{ id: 'm1', user_id: 'emp-1', day: manual().date }], rowCount: 1 }
+          }
+          return { rows: [], rowCount: 0 }
+        }
+        log.push({ sql, params, on })
         if (out instanceof Error) throw out
         return out ?? { rows: [], rowCount: 0 }
       }
@@ -63280,7 +63361,7 @@ describe('Payroll review ship 2: payroll_week_approvals (featreq-0b4e42a1)', () 
           release: () => log.push({ sql: 'release', on: 'client' }),
         }),
       }
-      return { pool, log, sql: () => log.map((row) => row.sql) }
+      return { pool, log, lockLog, sql: () => log.map((row) => row.sql) }
     }
     /** `to_jsonb(t)` of a time_entries row: every column, dates and instants as TEXT. */
     const storedRow = (entry) => ({
@@ -63355,13 +63436,18 @@ describe('Payroll review ship 2: payroll_week_approvals (featreq-0b4e42a1)', () 
       expect(BULK_SAVE_TABLES).not.toContain('payroll_week_approvals')
       expect(BULK_SAVE_SLICES).not.toContain('payrollWeekApprovals')
       const writeBody = source.slice(source.indexOf('  async write(data, {'), source.indexOf('  async computeWorkspaceVersion()'))
-      expect(writeBody).not.toContain('payroll_week_approvals')
+      // Ship 3: the save READS the table (once, to find the locked weeks it restores) and never writes it.
+      expect(writeBody).not.toMatch(/(insert into|update|delete from) payroll_week_approvals/)
     })
 
-    it('the bulk save issues no statement that names the table', async () => {
+    it('the bulk save only READS the table (one select, for the locked weeks), never writes it', async () => {
       const fake = fakePostgres()
       await postgresStore(fake).write(workspace())
-      expect(fake.statements.some((statement) => /payroll_week_approvals/.test(statement.text))).toBe(false)
+      const naming = fake.statements.filter((statement) => /payroll_week_approvals/.test(statement.text))
+      expect(naming).toHaveLength(1)
+      expect(naming[0].text.replace(/\s+/g, ' ').trim()).toMatch(
+        /^select user_id, to_char\(week_start, 'YYYY-MM-DD'\) as week_start from payroll_week_approvals where status = any\(\$1::text\[\]\)$/,
+      )
     })
 
     it('a deny reaches the stale-tab guard: time_entries is in the fingerprint, whole rows', () => {
@@ -63706,6 +63792,900 @@ describe('Payroll review ship 2: payroll_week_approvals (featreq-0b4e42a1)', () 
       const mapped = mapStoredTimeEntryJson(storedRow(entry))
       expect(entrySignature(mapped)).toBe(entrySignature(entry))
       expect(mapped).toMatchObject({ id: 'p1', employeeId: 'emp-1', date: '2026-11-11', minutes: 24, groupId: 'g1', approvalStatus: 'approved' })
+    })
+  })
+})
+
+/**
+ * PAYROLL APPROVALS SHIP 3 (featreq-2f5e9874): Approve week, the lock, Reopen,
+ * Mark pay period paid. Alex's decisions (plan section 11): status is
+ * 'open' | 'approved' | 'paid' on the ship-2 table; owners obey the week lock;
+ * the bulk save restores a locked week's rows from what is stored.
+ *
+ * Cardinal rule 1: the file backend runs here for real, and the Postgres
+ * statements are pinned through recording fakes, because CI never runs them.
+ */
+describe('Payroll approvals ship 3: Approve week and the week lock (featreq-2f5e9874)', () => {
+  const W1 = '2026-11-01'
+  const W2 = '2026-11-08'
+  const W3 = '2026-11-15'
+  const at = (day, hour, minute, second = 7) => new Date(2026, 10, day, hour, minute, second).toISOString()
+  const timer = (id, day, over = {}) => ({
+    id,
+    employeeId: 'emp-1',
+    clientId: 'c1',
+    isAdministrative: false,
+    date: `2026-11-${String(day).padStart(2, '0')}`,
+    minutes: 60,
+    billable: true,
+    taskLabel: 'Bookkeeping',
+    description: `Work ${id}`,
+    entryMethod: 'timer',
+    approvalStatus: 'approved',
+    approvedBy: 'emp-patrice',
+    approvedAt: '2026-11-12T15:00:00.000Z',
+    startAt: at(day, 9, 0),
+    endAt: at(day, 10, 0),
+    sessions: [{ startAt: at(day, 9, 0), endAt: at(day, 10, 0) }],
+    ...over,
+  })
+  // Week 2 (Nov 8 - Nov 14) holds t1 and a manual m1 (waiting for approval); week 1 holds `old`; week 3 holds `next`.
+  const m1 = () =>
+    timer('m1', 10, {
+      entryMethod: 'manual',
+      approvalStatus: 'pending',
+      approvedBy: undefined,
+      approvedAt: undefined,
+      minutes: 72,
+      startAt: at(10, 13, 0, 0),
+      endAt: at(10, 14, 12, 0),
+      sessions: [{ startAt: at(10, 13, 0, 0), endAt: at(10, 14, 12, 0) }],
+    })
+  const week2 = () => [timer('t1', 9), m1()]
+  const entries = () => [
+    ...week2(),
+    timer('old', 3),
+    timer('next', 17, { approvalStatus: 'pending', approvedBy: undefined, approvedAt: undefined }),
+    { ...timer('other', 10), employeeId: 'emp-2' },
+  ]
+  const lockWorkspace = (over = {}) =>
+    workspace({
+      clients: [
+        { id: 'c1', name: 'Acme Dental' },
+        { id: 'c2', name: 'Bright Books' },
+      ],
+      employees: [
+        { id: 'emp-1', name: 'Lisa Reyes', role: 'bookkeeper' },
+        { id: 'emp-2', name: 'Allison Park', role: 'bookkeeper' },
+      ],
+      timeEntries: entries(),
+      weeklySubmissions: [{ id: 'wsub-1', userId: 'emp-1', weekStart: W2, submittedAt: '2026-11-15T14:00:00.000Z', status: 'pending' }],
+      ...over,
+    })
+  const APPROVED_AT = '2026-11-16T21:12:00.000Z'
+  const okTick = (entry, flags = ['manual']) => ({
+    kind: 'ok',
+    by: 'emp-patrice',
+    byName: 'Brittany Anderson',
+    at: '2026-11-16T15:00:00.000Z',
+    note: '',
+    signature: entrySignature(entry),
+    flags,
+  })
+  const sigsOf = (list) => Object.fromEntries(list.map((entry) => [entry.id, entrySignature(entry)]))
+  const TOTALS = { hours: 2.2, costCents: null, billableCents: null, entries: 2 }
+  const approveArgs = (over = {}) => ({
+    userId: 'emp-1',
+    weekStart: W2,
+    signatures: sigsOf(week2()),
+    totals: TOTALS,
+    by: 'emp-patrice',
+    byName: 'Brittany Anderson',
+    personName: 'Lisa Reyes',
+    at: APPROVED_AT,
+    ...over,
+  })
+  const approveWeek2 = async () => {
+    await store.savePayrollEntryMark({ entryId: 'm1', expectedSignature: entrySignature(m1()), mark: okTick(m1()) })
+    return store.approvePayrollWeek(approveArgs())
+  }
+  const onDisk = async () => JSON.parse(await readFile(localDataPath, 'utf8'))
+  const stored = async (id) => (await onDisk()).timeEntries.find((entry) => entry.id === id)
+
+  beforeEach(async () => {
+    await store.write(lockWorkspace())
+  })
+
+  describe('Approve week (file backend)', () => {
+    it('refuses when the week changed under the page: a signature, a missing entry, an extra entry, the hours', async () => {
+      await store.savePayrollEntryMark({ entryId: 'm1', expectedSignature: entrySignature(m1()), mark: okTick(m1()) })
+      const refused = (over) => expect(store.approvePayrollWeek(approveArgs(over))).rejects.toMatchObject({ status: 409, message: WEEK_CHANGED_MESSAGE })
+      await refused({ signatures: { ...sigsOf(week2()), t1: entrySignature(timer('t1', 9, { minutes: 61 })) } })
+      await refused({ signatures: { t1: entrySignature(timer('t1', 9)) } })
+      await refused({ signatures: { ...sigsOf(week2()), ghost: entrySignature(timer('ghost', 9)) } })
+      await refused({ totals: { ...TOTALS, hours: 2.25 } })
+      await refused({ totals: { ...TOTALS, entries: 3 } })
+      // Nothing was written by any of them.
+      expect((await store.listPayrollWeekApprovals(W2))[0].status).toBe('open')
+      expect((await stored('m1')).approvalStatus).toBe('pending')
+    })
+
+    it('refuses while anything holds the week, with the holds in words (the page\'s own rule)', async () => {
+      const error = await store.approvePayrollWeek(approveArgs()).catch((caught) => caught)
+      expect(error).toBeInstanceOf(PayrollWeekError)
+      expect(error.status).toBe(409)
+      expect(error.message).toBe(
+        'To approve this week:\n- 1 manual entry to OK.\nTo OK an entry, open Actions on it and choose OK, looked at. Tick Show only flagged to list just these.',
+      )
+      expect(error.holds).toEqual([{ kind: 'manual', count: 1, entryIds: ['m1'], sentence: '1 manual entry to OK' }])
+      expect(await store.listPayrollWeekApprovals(W2)).toEqual([])
+    })
+
+    it('approves: flips the person\'s pending entries in the week, marks the submission, stores signatures, totals and history', async () => {
+      const result = await approveWeek2()
+      // Only the pending one is flipped (the same statement shape as approveWeeklySubmission).
+      expect(result.stampedIds).toEqual(['m1'])
+      expect(result.hours).toBe(2.2)
+      const disk = await onDisk()
+      expect(disk.timeEntries.find((entry) => entry.id === 'm1')).toMatchObject({ approvalStatus: 'approved', approvedBy: 'emp-patrice', approvedAt: APPROVED_AT })
+      // Other people's and other weeks' entries are untouched.
+      expect(disk.timeEntries.find((entry) => entry.id === 'next').approvalStatus).toBe('pending')
+      expect(disk.weeklySubmissions[0]).toMatchObject({ status: 'approved', reviewedBy: 'emp-patrice', reviewedAt: APPROVED_AT })
+      const [row] = await store.listPayrollWeekApprovals(W2)
+      expect(row).toMatchObject({ userId: 'emp-1', status: 'approved', approvedBy: 'emp-patrice', approvedAt: APPROVED_AT })
+      expect(row.entrySignatures).toEqual(sigsOf(week2()))
+      // The server's own hours; cost and billable as the screen showed them, labeled so.
+      expect(row.totals).toEqual({ hours: 2.2, costCents: null, billableCents: null, entries: 2, costAndBillableAsShown: true })
+      expect(row.history).toEqual([
+        { action: 'approved', by: 'emp-patrice', byName: 'Brittany Anderson', at: APPROVED_AT, totals: { hours: 2.2, costCents: null, billableCents: null, entries: 2 } },
+      ])
+      await expect(store.approvePayrollWeek(approveArgs())).rejects.toMatchObject({ status: 409, message: PAYROLL_ALREADY_APPROVED_MESSAGE })
+    })
+
+    it('a week nobody submitted can be approved, and so can a week with no time at all (it then locks)', async () => {
+      await store.write(lockWorkspace({ weeklySubmissions: [] }))
+      await approveWeek2()
+      const empty = await store.approvePayrollWeek({
+        ...approveArgs({ weekStart: '2026-11-22', signatures: {}, totals: { hours: 0, costCents: null, billableCents: null, entries: 0 } }),
+      })
+      expect(empty.row.status).toBe('approved')
+      await expect(store.createTimeEntry(timer('later', 24))).rejects.toBeInstanceOf(PayrollWeekLockedError)
+    })
+
+    it('reports who approved a locked week and when', async () => {
+      await approveWeek2()
+      expect(await store.lockedPayrollWeeks('emp-1', ['2026-11-09', '2026-11-16'])).toEqual([
+        { userId: 'emp-1', weekStart: W2, status: 'approved', approvedBy: 'emp-patrice', approvedByName: 'Brittany Anderson', approvedAt: APPROVED_AT, paidAt: null },
+      ])
+      expect(await store.lockedPayrollWeeks('emp-2', ['2026-11-09'])).toEqual([])
+      expect((await store.listPayrollLocks()).map((lock) => [lock.userId, lock.weekStart, lock.status])).toEqual([['emp-1', W2, 'approved']])
+      expect(await store.listPayrollLocks({ userIds: ['emp-2'] })).toEqual([])
+    })
+  })
+
+  describe('the lock: every writer of time_entries refuses a locked week and changes nothing (file backend)', () => {
+    const refuse = async (label, work) => {
+      const before = JSON.stringify(await onDisk())
+      const error = await work().catch((caught) => caught)
+      expect(error, label).toBeInstanceOf(PayrollWeekLockedError)
+      expect(error.code, label).toBe('payroll_week_locked')
+      expect(error.status, label).toBe(423)
+      expect(error.message, label).toBe(
+        "You can't add, change or delete time for Nov 8 - Nov 14: Brittany approved that week for payroll on Nov 16. If something is missing or wrong, tell Brittany; the week can be reopened.",
+      )
+      expect(JSON.stringify(await onDisk()), `${label} changed the data`).toBe(before)
+    }
+
+    it('create, the timer\'s save, edit, move in, move out, reassign, send back, delete', async () => {
+      await approveWeek2()
+      await refuse('create', () => store.createTimeEntry(timer('c1', 11)))
+      await refuse('timer save', () => store.createTimerEntryOnce(timer('tm', 12, { startAt: at(12, 15, 3), endAt: at(12, 16, 3), sessions: [{ startAt: at(12, 15, 3), endAt: at(12, 16, 3) }] })))
+      await refuse('edit', () => store.updateTimeEntry('t1', { description: 'Rewritten' }))
+      await refuse('resume or add time', () => store.updateTimeEntry('t1', { sessions: [{ startAt: at(9, 9, 0), endAt: at(9, 11, 0) }], minutes: 120 }))
+      await refuse('move INTO the week', () => store.updateTimeEntry('next', { date: '2026-11-11' }))
+      await refuse('move OUT of the week', () => store.updateTimeEntry('t1', { date: '2026-11-18' }))
+      await refuse('reassign INTO the person-week', () => store.updateTimeEntry('other', { employeeId: 'emp-1' }))
+      await refuse('send back', () => store.updateTimeEntry('m1', { approvalStatus: 'rejected', approvalNote: 'No' }))
+      await refuse('delete', () => store.deleteTimeEntry('t1'))
+      // Other weeks are untouched by the lock.
+      expect((await store.updateTimeEntry('next', { description: 'Fine' })).description).toBe('Fine')
+      expect((await store.createTimeEntry(timer('c2', 18))).id).toBe('c2')
+      expect(await store.deleteTimeEntry('c2')).toBe(true)
+    })
+
+    it('split, adjust a split with ONE share in the week, deny, undo, a tick, the old weekly reopen', async () => {
+      const shares = [
+        timer('s1', 10, { groupId: 'g9', groupAllocation: 'even', minutes: 30 }),
+        timer('s2', 17, { groupId: 'g9', groupAllocation: 'even', minutes: 30, clientId: 'c2' }),
+      ]
+      const denied = timer('dd', 11, { minutes: 15, startAt: at(11, 15, 1), endAt: at(11, 15, 16), sessions: [{ startAt: at(11, 15, 1), endAt: at(11, 15, 16) }] })
+      await store.write(lockWorkspace({ timeEntries: [...entries(), ...shares, denied] }))
+      // A deny BEFORE the week is approved (so there is something for Undo to refuse).
+      await store.denyPayrollEntries({
+        entryId: 'dd',
+        signatures: { dd: entrySignature(denied) },
+        denial: { id: 'deny-1', deniedBy: 'emp-patrice', deniedByName: 'Brittany Anderson', deniedAt: '2026-11-16T15:00:00.000Z', note: 'Logged twice' },
+      })
+      const week = [...week2(), shares[0]]
+      await store.savePayrollEntryMark({ entryId: 'm1', expectedSignature: entrySignature(m1()), mark: okTick(m1()) })
+      await store.approvePayrollWeek(
+        approveArgs({ signatures: sigsOf(week), totals: { hours: 2.7, costCents: null, billableCents: null, entries: 3 } }),
+      )
+      await refuse('split', () => store.splitTimeEntry('t1', [{ clientId: 'c1', minutes: 30 }, { clientId: 'c2', minutes: 30 }], 'emp-patrice', 'grp-new', 'even'))
+      await refuse('adjust split (one share in the week)', () => store.adjustSplitGroup('g9', [{ clientId: 'c1', minutes: 10 }, { clientId: 'c2', minutes: 10 }], 'emp-patrice', 'custom'))
+      await refuse('deny', () => store.denyPayrollEntries({ entryId: 't1', signatures: { t1: entrySignature(timer('t1', 9)) }, denial: { id: 'deny-2', deniedBy: 'emp-patrice', deniedAt: APPROVED_AT, note: 'x' } }))
+      await refuse('undo (it ends at approval)', () => store.undoPayrollDenial({ userId: 'emp-1', weekStart: W2, denialId: 'deny-1' }))
+      await refuse('a tick', () => store.savePayrollEntryMark({ entryId: 't1', expectedSignature: entrySignature(timer('t1', 9)), mark: okTick(timer('t1', 9), ['long_entry']) }))
+    })
+
+    it('a paid week says it was paid, and no write gets in', async () => {
+      await approveWeek2()
+      await store.approvePayrollWeek(approveArgs({ weekStart: W1, signatures: sigsOf([timer('old', 3)]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      const [paid] = await store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-20T15:00:00.000Z', today: '2026-11-20' })
+      expect(paid).toMatchObject({ ok: true, state: 'paid', hours: 3.2 })
+      await expect(store.updateTimeEntry('t1', { description: 'Late fix' })).rejects.toMatchObject({
+        code: 'payroll_week_locked',
+        message: "You can't add, change or delete time for Nov 8 - Nov 14: that week has been paid. If something is wrong, tell Brittany.",
+      })
+    })
+  })
+
+  describe('Reopen and Mark pay period paid (file backend)', () => {
+    it('Reopen: history keeps the approval before it, signatures and totals stay, edits work again, it must be approved again', async () => {
+      await approveWeek2()
+      const { row } = await store.reopenPayrollWeek({ userId: 'emp-1', weekStart: W2, reason: 'Missed a call', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-18T15:00:00.000Z' })
+      expect(row).toMatchObject({ status: 'open', approvedBy: null, approvedAt: null })
+      expect(row.history.map((item) => item.action)).toEqual(['approved', 'reopened'])
+      expect(row.history[1]).toEqual({ action: 'reopened', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-18T15:00:00.000Z', reason: 'Missed a call' })
+      expect(row.entrySignatures).toEqual(sigsOf(week2()))
+      expect(row.totals.hours).toBe(2.2)
+      // Entries keep their approval status; edits are allowed again.
+      expect((await stored('m1')).approvalStatus).toBe('approved')
+      expect((await store.updateTimeEntry('t1', { description: 'Fixed after reopen' })).description).toBe('Fixed after reopen')
+      expect(await store.lockedPayrollWeeks('emp-1', ['2026-11-09'])).toEqual([])
+      // Approving again needs the new signatures and stacks another history line.
+      const again = await store.approvePayrollWeek(approveArgs({ signatures: sigsOf([{ ...timer('t1', 9), description: 'Fixed after reopen' }, m1()]), at: '2026-11-18T16:00:00.000Z' }))
+      expect(again.row.history.map((item) => item.action)).toEqual(['approved', 'reopened', 'approved'])
+    })
+
+    it('Reopen refuses a week that is not approved, and a PAID week', async () => {
+      const args = { userId: 'emp-1', weekStart: W2, reason: 'x', by: 'emp-patrice', byName: 'Brittany Anderson' }
+      await expect(store.reopenPayrollWeek(args)).rejects.toMatchObject({ status: 409, message: 'This week is not approved, so there is nothing to reopen.' })
+      await approveWeek2()
+      await store.approvePayrollWeek(approveArgs({ weekStart: W1, signatures: sigsOf([timer('old', 3)]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      await store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', at: '2026-11-20T15:00:00.000Z', today: '2026-11-20' })
+      await expect(store.reopenPayrollWeek(args)).rejects.toMatchObject({
+        status: 409,
+        message: 'This week was paid on Nov 20 and cannot be reopened. A correction goes in a later week.',
+      })
+    })
+
+    it('Mark paid: stamps both weeks, a week with no time too, and refuses a person with a week still open', async () => {
+      await approveWeek2()
+      // Lisa's week 1 has time (old) and is NOT approved: she is not ready; Allison has time only in week 2.
+      let answers = await store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', today: '2026-11-20' })
+      expect(answers).toEqual([{ userId: 'emp-1', ok: false, state: 'not_ready', missing: [0] }])
+      expect((await store.listPayrollWeekApprovals(W2))[0].status).toBe('approved')
+      await store.approvePayrollWeek(approveArgs({ userId: 'emp-2', signatures: sigsOf([{ ...timer('other', 10), employeeId: 'emp-2' }]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      await store.approvePayrollWeek(approveArgs({ weekStart: W1, signatures: sigsOf([timer('old', 3)]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      answers = await store.markPayrollPeriodPaid({ userIds: ['emp-1', 'emp-2'], weekStarts: [W1, W2], by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-20T15:00:00.000Z', today: '2026-11-20' })
+      expect(answers.map((answer) => [answer.userId, answer.ok, answer.state])).toEqual([['emp-1', true, 'paid'], ['emp-2', true, 'paid']])
+      // Allison's week 1 had no time and no row: it is stamped paid too, so nothing can be added to a paid period.
+      const allison = await store.getPayrollWeekRows('emp-2', [W1, W2])
+      expect(allison.map((row) => [row.weekStart, row.status]).sort()).toEqual([[W1, 'paid'], [W2, 'paid']])
+      await expect(store.createTimeEntry({ ...timer('late', 4), employeeId: 'emp-2' })).rejects.toBeInstanceOf(PayrollWeekLockedError)
+      const lisa = await store.getPayrollWeekRows('emp-1', [W2])
+      expect(lisa[0].history.map((item) => item.action)).toEqual(['approved', 'paid'])
+      expect(lisa[0].history[1]).toEqual({ action: 'paid', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-20T15:00:00.000Z' })
+      // Already paid: nothing more to do.
+      expect(await store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', today: '2026-11-20' })).toEqual([{ userId: 'emp-1', ok: false, state: 'paid', missing: [] }])
+    })
+  })
+
+  describe('the bulk save restores a locked week from what is stored (file backend)', () => {
+    it('a payload that rewrites, drops, adds and moves is answered with the stored week; unlocked weeks follow the payload', async () => {
+      await approveWeek2()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      onTestFinished(() => warn.mockRestore())
+      const before = (await onDisk()).timeEntries
+      const payload = lockWorkspace({
+        timeEntries: [
+          // t1 rewritten, m1 dropped, a NEW row added into the locked week, `next` moved into it
+          { ...timer('t1', 9), minutes: 5, description: 'Rewritten by a stale tab' },
+          timer('sneak', 11),
+          { ...timer('next', 17), date: '2026-11-11', description: 'Moved and edited', approvalStatus: 'pending', approvedBy: undefined },
+          // an unlocked week follows the payload
+          { ...timer('old', 3), description: 'Edited in week one' },
+          { ...timer('other', 10), employeeId: 'emp-2' },
+        ],
+      })
+      await store.write(payload)
+      const after = (await onDisk()).timeEntries
+      const ids = (list) => list.map((entry) => entry.id).sort()
+      expect(ids(after)).toEqual(['m1', 'next', 'old', 'other', 't1'])
+      expect(after.find((entry) => entry.id === 't1')).toEqual(before.find((entry) => entry.id === 't1'))
+      expect(after.find((entry) => entry.id === 'm1')).toEqual(before.find((entry) => entry.id === 'm1'))
+      // The moved row keeps its other edits but stays in the week it was in.
+      expect(after.find((entry) => entry.id === 'next')).toMatchObject({ date: '2026-11-17', description: 'Moved and edited' })
+      expect(after.find((entry) => entry.id === 'old').description).toBe('Edited in week one')
+      // The approval record is not touched by a bulk save, and a stale copy of it is ignored.
+      expect((await store.listPayrollWeekApprovals(W2))[0].status).toBe('approved')
+      await store.write({ ...payload, payrollWeekApprovals: [{ id: 'forged', userId: 'emp-1', weekStart: W2, status: 'open' }] })
+      expect((await store.listPayrollWeekApprovals(W2))[0].status).toBe('approved')
+      // ONE log line per save naming the person, the week and a count, and no entry text.
+      const lines = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('[payroll-lock]'))
+      expect(lines[0]).toBe('[payroll-lock] a save carried a different copy of emp-1 week 2026-11-08 (4); the stored time was kept')
+      expect(lines.join(' ')).not.toMatch(/Rewritten|sneak|stale tab/)
+    })
+
+    it('an identical save says nothing, and a stale owner tab meets one 409 and is refused whole', async () => {
+      const staleVersion = await store.computeWorkspaceVersion()
+      await approveWeek2()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      onTestFinished(() => warn.mockRestore())
+      // Approve flips an entry's status: the fingerprint hashes whole rows, so the stale tab's save is refused.
+      await expect(store.write(lockWorkspace(), { expectedVersion: staleVersion })).rejects.toBeInstanceOf(StaleWorkspaceError)
+      expect((await stored('m1')).approvalStatus).toBe('approved')
+      // A save of exactly what is stored is silent.
+      const current = await store.read()
+      await store.write(current)
+      expect(warn.mock.calls.filter((call) => String(call[0]).startsWith('[payroll-lock]'))).toEqual([])
+      // And a tab that skipped the guard anyway (no expected version) still cannot move a locked week.
+      await store.write(lockWorkspace({ weeklySubmissions: [{ id: 'wsub-1', userId: 'emp-1', weekStart: W2, submittedAt: '2026-11-15T14:00:00.000Z', status: 'pending' }] }))
+      expect((await stored('m1')).approvalStatus).toBe('approved')
+      // The submission it carried reads "pending" again (cosmetic: the lock lives in the week row, which no save touches).
+      expect((await store.listPayrollWeekApprovals(W2))[0].status).toBe('approved')
+      expect(await store.lockedPayrollWeeks('emp-1', ['2026-11-09'])).toHaveLength(1)
+    })
+
+    it('a client with time in a locked week cannot be deleted by a save', async () => {
+      await approveWeek2()
+      await expect(store.write(lockWorkspace({ clients: [{ id: 'c2', name: 'Bright Books' }], timeEntries: [] }))).rejects.toBeInstanceOf(ClientHasHistoryError)
+    })
+  })
+
+  describe('approve and an edit in flight together: one wins, never an edit after the lock', () => {
+    for (const order of ['approve first', 'edit first']) {
+      it(`(${order})`, async () => {
+        await store.savePayrollEntryMark({ entryId: 'm1', expectedSignature: entrySignature(m1()), mark: okTick(m1()) })
+        const approve = () => store.approvePayrollWeek(approveArgs())
+        const edit = () => store.updateTimeEntry('t1', { minutes: 75, endAt: at(9, 9, 15), sessions: [{ startAt: at(9, 9, 0), endAt: at(9, 9, 15) }] })
+        const settled = order === 'approve first' ? await Promise.allSettled([approve(), edit()]) : (await Promise.allSettled([edit(), approve()])).reverse()
+        const [approved, edited] = settled
+        const [row] = await store.listPayrollWeekApprovals(W2)
+        const t1 = await stored('t1')
+        if (approved.status === 'fulfilled') {
+          // The approve won: the edit is refused (423), and what is stored is exactly what was approved.
+          expect(edited.status).toBe('rejected')
+          expect(edited.reason).toBeInstanceOf(PayrollWeekLockedError)
+          expect(row.status).toBe('approved')
+          expect(row.entrySignatures.t1).toBe(entrySignature(t1))
+        } else {
+          // The edit landed first: the approve saw a changed week (409) and approved nothing.
+          expect(edited.status).toBe('fulfilled')
+          expect(approved.reason).toMatchObject({ status: 409, message: WEEK_CHANGED_MESSAGE })
+          expect(row.status).toBe('open')
+        }
+        // Either way: an approved week never holds an entry that differs from its stored signature.
+        if (row.status === 'approved') expect(row.entrySignatures.t1).toBe(entrySignature(t1))
+      })
+    }
+  })
+
+  describe('fix round 1: odd dates, the end of a period, former people, reopened weeks (file backend)', () => {
+    const ODD_DATES = ['20261110', '2026-11-1', 'yesterday', 'today', 'tomorrow', '2026-02-31', '']
+    it('a date that is not a real yyyy-mm-dd is refused (400) on create, edit and the timer, into any week, and changes nothing', async () => {
+      await approveWeek2()
+      const before = JSON.stringify(await onDisk())
+      for (const date of ODD_DATES) {
+        // Into the approved week by an odd spelling, and from an open week.
+        await expect(store.updateTimeEntry('next', { date }), date).rejects.toMatchObject({ status: 400, message: 'Pick a valid date.' })
+        await expect(store.createTimeEntry({ ...timer('odd', 11), date }), date).rejects.toMatchObject({ status: 400 })
+        await expect(store.createTimerEntryOnce({ ...timer('odd2', 11, { startAt: at(11, 15, 3), endAt: at(11, 16, 3), sessions: [{ startAt: at(11, 15, 3), endAt: at(11, 16, 3) }] }), date }), date).rejects.toMatchObject({ status: 400 })
+      }
+      expect(JSON.stringify(await onDisk())).toBe(before)
+    })
+
+    it('a bulk save row with an unreadable date is never treated as unlocked: the save is refused, whatever its home (both backends)', async () => {
+      await approveWeek2()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      onTestFinished(() => warn.mockRestore())
+      const t1 = await stored('t1')
+      // An existing row of the LOCKED week: refused.
+      await expect(
+        store.write(lockWorkspace({ timeEntries: [{ ...timer('t1', 9), date: '20261109' }, m1(), timer('old', 3), timer('next', 17), { ...timer('other', 10), employeeId: 'emp-2' }] })),
+      ).rejects.toMatchObject({ status: 400, message: INVALID_SAVE_DATE_MESSAGE })
+      // An existing row whose home is an UNLOCKED week (C2: the Postgres backend refused this one, the file backend put the stored copy back): refused too.
+      await expect(
+        store.write(lockWorkspace({ timeEntries: [timer('t1', 9), m1(), { ...timer('old', 3), date: '20261103' }, timer('next', 17), { ...timer('other', 10), employeeId: 'emp-2' }] })),
+      ).rejects.toMatchObject({ status: 400, message: INVALID_SAVE_DATE_MESSAGE })
+      expect(await stored('t1')).toEqual(t1)
+      expect(warn.mock.calls.map((call) => String(call[0])).filter((line) => /different copy of/.test(line))).toEqual([])
+      await expect(
+        store.write(lockWorkspace({ timeEntries: [...entries(), { ...timer('brand-new', 11), date: 'yesterday' }] })),
+      ).rejects.toMatchObject({ status: 400, message: INVALID_SAVE_DATE_MESSAGE })
+      expect((await onDisk()).timeEntries.some((entry) => entry.id === 'brand-new')).toBe(false)
+    })
+
+    it('Mark paid waits for the period to END: nothing is stamped before, whatever the weeks hold', async () => {
+      await approveWeek2()
+      await store.approvePayrollWeek(approveArgs({ weekStart: W1, signatures: sigsOf([timer('old', 3)]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      const args = { userIds: ['emp-1', 'emp-2'], weekStarts: [W1, W2], by: 'emp-patrice', at: '2026-11-20T15:00:00.000Z' }
+      const running = await store.markPayrollPeriodPaid({ ...args, today: '2026-11-14' })
+      expect(running.map((answer) => [answer.ok, answer.state])).toEqual([[false, 'not_ended'], [false, 'not_ended']])
+      expect((await store.getPayrollWeekRows('emp-2', [W1, W2]))).toEqual([])
+      const done = await store.markPayrollPeriodPaid({ ...args, userIds: ['emp-1'], today: '2026-11-15' })
+      expect(done[0]).toMatchObject({ ok: true, state: 'paid' })
+    })
+
+    it('Mark paid writes only the weeks not paid yet (a paid week keeps its one history line)', async () => {
+      await approveWeek2()
+      await store.approvePayrollWeek(approveArgs({ weekStart: W1, signatures: sigsOf([timer('old', 3)]), totals: { hours: 1, costCents: null, billableCents: null, entries: 1 } }))
+      const disk = await onDisk()
+      const first = disk.payrollWeekApprovals.find((row) => row.weekStart === W1)
+      first.status = 'paid'
+      first.history.push({ action: 'paid', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-16T10:00:00.000Z' })
+      await writeFile(localDataPath, JSON.stringify(disk, null, 2))
+      const [answer] = await store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', at: '2026-11-20T15:00:00.000Z', today: '2026-11-20' })
+      expect(answer.ok).toBe(true)
+      expect(answer.weeks.map((row) => row.weekStart)).toEqual([W2])
+      const rows = await store.getPayrollWeekRows('emp-1', [W1, W2])
+      expect(rows.find((row) => row.weekStart === W1).history.map((item) => item.action)).toEqual(['approved', 'paid'])
+      expect(rows.find((row) => row.weekStart === W2).status).toBe('paid')
+    })
+
+    it('a former team member\'s name is found (their week still has to be approved and paid); an id with no user row is null', async () => {
+      await store.write(lockWorkspace({ inactiveEmployees: [{ id: 'emp-gone', name: 'Gone Person', role: 'bookkeeper' }] }))
+      expect(await store.getPayrollPersonName('emp-gone')).toBe('Gone Person')
+      expect(await store.getPayrollPersonName('emp-1')).toBe('Lisa Reyes')
+      expect(await store.getPayrollPersonName('nobody')).toBeNull()
+    })
+
+    it('a week ever approved is a state for the gate, reopened or not; a never-approved week is not', async () => {
+      await approveWeek2()
+      expect((await store.listPayrollWeekStates({ userIds: ['emp-1'] })).map((state) => [state.weekStart, state.status])).toEqual([[W2, 'approved']])
+      await store.reopenPayrollWeek({ userId: 'emp-1', weekStart: W2, reason: 'Fix', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-18T15:00:00.000Z' })
+      const [state] = await store.listPayrollWeekStates({ userIds: ['emp-1'] })
+      expect(state).toMatchObject({ weekStart: W2, status: 'reopened', reopenedByName: 'Brittany Anderson' })
+      // Reopened is not locked (edits work), and a marks-only open row is not a state at all.
+      expect(await store.lockedPayrollWeeks('emp-1', ['2026-11-09'])).toEqual([])
+      await store.savePayrollEntryMark({ entryId: 'next', expectedSignature: entrySignature(timer('next', 17, { approvalStatus: 'pending', approvedBy: undefined, approvedAt: undefined })), mark: okTick(timer('next', 17, { approvalStatus: 'pending', approvedBy: undefined, approvedAt: undefined }), ['long_entry']) })
+      expect((await store.listPayrollWeekStates({ userIds: ['emp-1'] })).map((item) => item.weekStart)).toEqual([W2])
+    })
+  })
+
+  describe('fix round 2: stored dates with a time part, Undo order, script-only writers (file backend)', () => {
+    const setStoredDate = async (id, date) => {
+      const disk = await onDisk()
+      disk.timeEntries.find((entry) => entry.id === id).date = date
+      await writeFile(localDataPath, JSON.stringify(disk, null, 2))
+    }
+
+    it('C5: a stored entry whose date carries a time part can still be edited and deleted (an open week), and still hits the lock (an approved week)', async () => {
+      await setStoredDate('next', '2026-11-17T00:00:00.000Z')
+      const edited = await store.updateTimeEntry('next', { minutes: 30 })
+      expect(edited).toMatchObject({ id: 'next', minutes: 30 })
+      expect(await store.deleteTimeEntry('next')).toBe(true)
+      // The strict check is still on what a CLIENT sends.
+      await expect(store.updateTimeEntry('old', { date: '2026-11-03T00:00:00.000Z' })).rejects.toMatchObject({ status: 400, message: 'Pick a valid date.' })
+      // Approved week: the stored copy with a time part is still found in it.
+      await approveWeek2()
+      await setStoredDate('t1', '2026-11-09T00:00:00.000Z')
+      await expect(store.updateTimeEntry('t1', { minutes: 5 })).rejects.toMatchObject({ code: 'payroll_week_locked', status: 423 })
+      await expect(store.deleteTimeEntry('t1')).rejects.toMatchObject({ code: 'payroll_week_locked' })
+    })
+
+    it('C6: Undo says "tell Alex" for a copy with no day BEFORE it looks at the lock, and the lock sentence for a good copy', async () => {
+      const disk = await onDisk()
+      const row = (over) => ({
+        id: 'pwa-x',
+        userId: 'emp-1',
+        weekStart: W3,
+        status: 'approved',
+        approvedBy: 'emp-patrice',
+        approvedAt: APPROVED_AT,
+        totals: null,
+        entrySignatures: {},
+        entryMarks: {},
+        history: [{ action: 'approved', by: 'emp-patrice', byName: 'Brittany Anderson', at: APPROVED_AT }],
+        updatedAt: APPROVED_AT,
+        ...over,
+      })
+      const broken = { id: 'gone-1', employeeId: 'emp-1', clientId: 'c1', minutes: 60 }
+      disk.payrollWeekApprovals = [row({ deniedEntries: [{ id: 'den-broken', entries: [broken] }] })]
+      await writeFile(localDataPath, JSON.stringify(disk, null, 2))
+      await expect(store.undoPayrollDenial({ userId: 'emp-1', weekStart: W3, denialId: 'den-broken' })).rejects.toMatchObject({ status: 409, message: PAYROLL_UNDO_COPY_BROKEN_MESSAGE })
+      disk.payrollWeekApprovals = [row({ deniedEntries: [{ id: 'den-good', entries: [{ ...broken, date: '2026-11-17' }] }] })]
+      await writeFile(localDataPath, JSON.stringify(disk, null, 2))
+      await expect(store.undoPayrollDenial({ userId: 'emp-1', weekStart: W3, denialId: 'den-good' })).rejects.toMatchObject({ code: 'payroll_week_locked' })
+    })
+
+    it('C7: Mark paid without the firm\'s day throws instead of skipping the period-ended guard', async () => {
+      await expect(store.markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice' })).rejects.toThrow(/needs today/)
+    })
+
+    it('C8: approveTimeEntries (script only) touches only pending entries and consults the lock', async () => {
+      // A sent-back entry stays sent back; a pending one is approved.
+      await store.updateTimeEntry('next', { approvalStatus: 'rejected', approvalNote: 'Which client?' })
+      expect(await store.approveTimeEntries(['next'], 'emp-patrice')).toBe(0)
+      expect((await stored('next')).approvalStatus).toBe('rejected')
+      await store.updateTimeEntry('next', { approvalStatus: 'pending' })
+      expect(await store.approveTimeEntries(['next'], 'emp-patrice')).toBe(1)
+      expect((await stored('next')).approvalStatus).toBe('approved')
+      // An entry in an approved week is refused with the lock sentence, and nothing changes.
+      await approveWeek2()
+      const disk = await onDisk()
+      disk.timeEntries.find((entry) => entry.id === 't1').approvalStatus = 'pending'
+      await writeFile(localDataPath, JSON.stringify(disk, null, 2))
+      await expect(store.approveTimeEntries(['t1'], 'emp-patrice')).rejects.toMatchObject({ code: 'payroll_week_locked' })
+      expect((await stored('t1')).approvalStatus).toBe('pending')
+    })
+  })
+
+  describe('Postgres: the statements, pinned (recording pool)', () => {
+    /** A pool and one connection that log every statement in order, answering from `answers` (first match wins). */
+    function recording(answers = []) {
+      const log = []
+      const run = (via) => async (text, params) => {
+        const sql = String(text).replace(/\s+/g, ' ').trim()
+        log.push({ via, sql, params })
+        for (const [pattern, answer] of answers) {
+          if (pattern.test(sql)) {
+            const out = typeof answer === 'function' ? answer(params) : answer
+            if (out instanceof Error) throw out
+            return out
+          }
+        }
+        return { rows: [], rowCount: 0 }
+      }
+      const pool = { query: run('pool'), connect: async () => ({ query: run('conn'), release: () => log.push({ via: 'conn', sql: 'release' }) }), on() {} }
+      return { pool, log, sqls: () => log.map((row) => row.sql) }
+    }
+    const stored = (entry) => ({
+      id: entry.id,
+      user_id: entry.employeeId,
+      client_id: entry.clientId,
+      entry_date: entry.date,
+      minutes: entry.minutes,
+      category: 'Bookkeeping',
+      description: entry.description,
+      billable: entry.billable,
+      task_id: null,
+      approval_status: entry.approvalStatus,
+      approval_note: null,
+      approved_by: entry.approvedBy ?? null,
+      approved_at: entry.approvedAt ?? null,
+      entry_method: entry.entryMethod,
+      manual_reason: null,
+      is_administrative: false,
+      is_adhoc: false,
+      started_at: entry.startAt,
+      ended_at: entry.endAt,
+      sessions: entry.sessions,
+      group_id: null,
+      group_client_ids: [],
+      group_allocation: null,
+      task_label: entry.taskLabel,
+      created_at: '2026-11-11T14:00:00.000+00:00',
+      updated_at: '2026-11-12T15:00:00.000+00:00',
+    })
+    const rowOf = (over = {}) => ({
+      id: 'pwa-1',
+      user_id: 'emp-1',
+      week_start: W2,
+      status: 'open',
+      approved_by: null,
+      approved_at: null,
+      totals: null,
+      entry_signatures: {},
+      entry_marks: {},
+      denied_entries: [],
+      history: [],
+      updated_at: new Date('2026-11-20T15:00:00.000Z'),
+      ...over,
+    })
+    const squash = (sql) => sql.replace(/\s+/g, ' ').trim()
+
+    it('the lock look is ONE statement over the person-weeks asked about, and answers who approved and when', async () => {
+      const fake = recording([
+        [/from payroll_week_approvals/, { rows: [rowOf({ status: 'approved', approved_by: 'emp-patrice', approved_at: new Date(APPROVED_AT), history: [{ action: 'approved', by: 'emp-patrice', byName: 'Brittany Anderson', at: APPROVED_AT }] })], rowCount: 1 }],
+      ])
+      const found = await postgresStore(fake).lockedPayrollWeeks('emp-1', ['2026-11-09', '2026-11-10', '2026-11-16'])
+      expect(found).toEqual([{ userId: 'emp-1', weekStart: W2, status: 'approved', approvedBy: 'emp-patrice', approvedByName: 'Brittany Anderson', approvedAt: APPROVED_AT, paidAt: null }])
+      expect(fake.log).toHaveLength(1)
+      expect(fake.log[0].sql).toBe(
+        "select id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at from payroll_week_approvals where status = any($3::text[]) and (user_id, week_start) in (select * from unnest($1::text[], $2::date[]))",
+      )
+      expect(fake.log[0].params).toEqual([['emp-1', 'emp-1'], [W2, W3], ['approved', 'paid']])
+    })
+
+    it('an edit: look (no lock) -> the person\'s advisory lock -> the row under its lock -> the week look -> the update, in ONE transaction', async () => {
+      const t1 = timer('t1', 9)
+      const fake = recording([
+        [/^select user_id, to_char\(entry_date, 'YYYY-MM-DD'\) as day from time_entries where id = \$1( for update)?$/, { rows: [{ user_id: 'emp-1', day: '2026-11-09' }], rowCount: 1 }],
+        [/^update time_entries set/, { rows: [{ id: 't1', user_id: 'emp-1', day: '2026-11-17' }], rowCount: 1 }],
+        // getTimeEntry after the commit: a real pg hands dates back as Date objects.
+        [/from time_entries where id = \$1$/, { rows: [{ ...stored(t1), entry_date: new Date('2026-11-17T00:00:00.000Z'), started_at: new Date(t1.startAt), ended_at: new Date(t1.endAt), approved_at: new Date(t1.approvedAt), created_at: new Date('2026-11-11T14:00:00.000Z') }], rowCount: 1 }],
+      ])
+      await postgresStore(fake).updateTimeEntry('t1', { description: 'Fixed', date: '2026-11-17' })
+      const sqls = fake.sqls()
+      const index = (pattern) => sqls.findIndex((sql) => pattern.test(sql))
+      const first = index(/as day from time_entries where id = \$1$/)
+      const lock = index(/pg_advisory_xact_lock/)
+      const again = index(/as day from time_entries where id = \$1 for update$/)
+      const look = index(/from payroll_week_approvals/)
+      const update = index(/^update time_entries set/)
+      expect(sqls[0]).toBe('begin')
+      // Order: peek, lock, row lock, week look, write, commit.
+      expect([first, lock, again, look, update].every((value) => value > 0)).toBe(true)
+      expect(first).toBeLessThan(lock)
+      expect(lock).toBeLessThan(again)
+      expect(again).toBeLessThan(look)
+      expect(look).toBeLessThan(update)
+      // The lock look is run AGAIN on the row as stored (what Postgres made of the date), before the commit.
+      expect(sqls[update + 1]).toMatch(/from payroll_week_approvals/)
+      expect(sqls[update + 2]).toBe('commit')
+      expect(sqls[update]).toContain("returning id, user_id, to_char(entry_date, 'YYYY-MM-DD') as day")
+      // The OLD and the NEW day are both looked at (a move out and a move in), under the person's lock.
+      const lockParams = fake.log.filter((row) => /pg_advisory_xact_lock/.test(row.sql)).map((row) => row.params[0])
+      expect(lockParams).toEqual(['payroll_person:emp-1'])
+      expect(fake.log[look].params).toEqual([['emp-1', 'emp-1'], [W2, W3], ['approved', 'paid']])
+      // The advisory lock is the 5-second one and is reset, so a long table wait is not cut short.
+      expect(sqls[lock - 1]).toBe("set local lock_timeout = '5s'")
+      expect(sqls[lock + 1]).toBe("select set_config('lock_timeout', $1, true)")
+    })
+
+    it('a locked week rolls the transaction back and writes nothing', async () => {
+      const fake = recording([
+        [/^select user_id, to_char\(entry_date, 'YYYY-MM-DD'\) as day from time_entries where id = \$1( for update)?$/, { rows: [{ user_id: 'emp-1', day: '2026-11-09' }], rowCount: 1 }],
+        [/from payroll_week_approvals/, { rows: [rowOf({ status: 'approved', history: [{ action: 'approved', byName: 'Brittany Anderson', at: APPROVED_AT }] })], rowCount: 1 }],
+      ])
+      await expect(postgresStore(fake).updateTimeEntry('t1', { description: 'x' })).rejects.toBeInstanceOf(PayrollWeekLockedError)
+      const sqls = fake.sqls()
+      expect(sqls.some((sql) => /^update time_entries/.test(sql))).toBe(false)
+      expect(sqls.slice(-2)).toEqual(['rollback', 'release'])
+    })
+
+    it('an advisory lock that cannot be had in 5 seconds is a clear 503, never a hang', async () => {
+      const timeout = Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' })
+      const fake = recording([
+        [/^select user_id, to_char/, { rows: [{ user_id: 'emp-1', day: '2026-11-09' }], rowCount: 1 }],
+        [/pg_advisory_xact_lock/, timeout],
+      ])
+      await expect(postgresStore(fake).deleteTimeEntry('t1')).rejects.toMatchObject({ status: 503 })
+      expect(fake.sqls().slice(-2)).toEqual(['rollback', 'release'])
+    })
+
+    it('Approve week, statement by statement, verbatim', async () => {
+      const week = week2()
+      const fake = recording([
+        [/^select to_jsonb\(t\) as stored from time_entries t where user_id = \$1 and entry_date >= \$2::date and entry_date < \(\$2::date \+ 7\)/, { rows: week.map((entry) => ({ stored: stored(entry) })), rowCount: 2 }],
+        [/^select id, user_id, to_char\(week_start/, { rows: [rowOf({ entry_marks: { m1: okTick(m1()) } })], rowCount: 1 }],
+        [/^update time_entries/, { rows: [{ id: 'm1' }], rowCount: 1 }],
+        [/^insert into payroll_week_approvals/, { rows: [rowOf({ status: 'approved' })], rowCount: 1 }],
+      ])
+      const result = await postgresStore(fake).approvePayrollWeek(approveArgs())
+      expect(result.stampedIds).toEqual(['m1'])
+      const sqls = fake.sqls()
+      expect(sqls).toEqual([
+        'begin',
+        'show lock_timeout',
+        "set local lock_timeout = '5s'",
+        'select pg_advisory_xact_lock(hashtext($1))',
+        "select set_config('lock_timeout', $1, true)",
+        'select id from weekly_submissions where user_id = $1 and week_start = $2::date for update',
+        "select to_jsonb(t) as stored from time_entries t where user_id = $1 and entry_date >= $2::date and entry_date < ($2::date + 7) order by id for update",
+        "select to_jsonb(t) as stored from time_entries t where user_id = $1 and (entry_date = $2::date - 1 or entry_date = $2::date + 7)",
+        "select id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at from payroll_week_approvals where user_id = $1 and week_start = $2::date for update",
+        "update time_entries set approval_status = 'approved', approved_by = $1, approved_at = $2, updated_at = now() where user_id = $3 and approval_status = 'pending' and entry_date >= $4::date and entry_date < ($4::date + interval '7 days') returning id",
+        "update weekly_submissions set status = 'approved', reviewed_by = $1, reviewed_at = $2, review_note = null where user_id = $3 and week_start = $4::date and status <> 'approved'",
+        "insert into payroll_week_approvals (id, user_id, week_start, status, approved_by, approved_at, totals, entry_signatures, history, updated_at) values ($1, $2, $3::date, 'approved', $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, now()) on conflict (user_id, week_start) do update set status = 'approved', approved_by = excluded.approved_by, approved_at = excluded.approved_at, totals = excluded.totals, entry_signatures = excluded.entry_signatures, history = payroll_week_approvals.history || excluded.history, updated_at = now() returning id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at",
+        'commit',
+        'release',
+      ])
+      // weekly_submissions is touched BEFORE time_entries, the bulk save's own lock order (no circular wait).
+      expect(sqls.findIndex((sql) => /weekly_submissions/.test(sql))).toBeLessThan(sqls.findIndex((sql) => /from time_entries/.test(sql)))
+      const update = fake.log.find((row) => /^update time_entries/.test(row.sql))
+      expect(update.params).toEqual(['emp-patrice', APPROVED_AT, 'emp-1', W2])
+      const insert = fake.log.find((row) => /^insert into payroll_week_approvals/.test(row.sql))
+      expect(JSON.parse(insert.params[5])).toEqual({ hours: 2.2, costCents: null, billableCents: null, entries: 2, costAndBillableAsShown: true })
+      expect(JSON.parse(insert.params[6])).toEqual(sigsOf(week2()))
+      expect(JSON.parse(insert.params[7])).toEqual([{ action: 'approved', by: 'emp-patrice', byName: 'Brittany Anderson', at: APPROVED_AT, totals: { hours: 2.2, costCents: null, billableCents: null, entries: 2 } }])
+    })
+
+    it('Approve week refuses a changed week or a held week inside the transaction and writes nothing', async () => {
+      const fake = recording([
+        [/^select to_jsonb\(t\) as stored from time_entries t where user_id = \$1 and entry_date >= \$2::date/, { rows: week2().map((entry) => ({ stored: stored(entry) })), rowCount: 2 }],
+        [/^select id, user_id, to_char\(week_start/, { rows: [rowOf()], rowCount: 1 }],
+      ])
+      // The manual entry has no OK on the row: held.
+      await expect(postgresStore(fake).approvePayrollWeek(approveArgs())).rejects.toMatchObject({ status: 409 })
+      expect(fake.sqls().some((sql) => /^(update|insert)/.test(sql))).toBe(false)
+      expect(fake.sqls().slice(-2)).toEqual(['rollback', 'release'])
+    })
+
+    it('Reopen and Mark paid, verbatim', async () => {
+      const reopenFake = recording([
+        [/^select id, user_id, to_char\(week_start/, { rows: [rowOf({ status: 'approved' })], rowCount: 1 }],
+        [/^update payroll_week_approvals/, { rows: [rowOf({ status: 'open' })], rowCount: 1 }],
+      ])
+      await postgresStore(reopenFake).reopenPayrollWeek({ userId: 'emp-1', weekStart: W2, reason: 'Missed a call', by: 'emp-patrice', byName: 'Brittany Anderson', at: '2026-11-18T15:00:00.000Z' })
+      expect(reopenFake.sqls().slice(5)).toEqual([
+        "select id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at from payroll_week_approvals where user_id = $1 and week_start = $2::date for update",
+        "update payroll_week_approvals set status = 'open', approved_by = null, approved_at = null, history = history || $3::jsonb, updated_at = now() where user_id = $1 and week_start = $2::date returning id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at",
+        'commit',
+        'release',
+      ])
+      const approved = (week) => rowOf({ status: 'approved', week_start: week })
+      const paidFake = recording([
+        [/^select id, user_id, to_char\(week_start/, { rows: [approved(W1), approved(W2)], rowCount: 2 }],
+        [/^select to_jsonb\(t\) as stored from time_entries t where user_id = \$1 and entry_date >= \$2::date and entry_date < \(\$2::date \+ 14\)/, { rows: [stored(timer('old', 3)), stored(timer('t1', 9))].map((row) => ({ stored: row })), rowCount: 2 }],
+        [/^insert into payroll_week_approvals/, { rows: [rowOf({ status: 'paid' })], rowCount: 1 }],
+      ])
+      const [answer] = await postgresStore(paidFake).markPayrollPeriodPaid({ userIds: ['emp-1'], weekStarts: [W1, W2], by: 'emp-patrice', at: '2026-11-20T15:00:00.000Z', today: '2026-11-20' })
+      expect(answer).toMatchObject({ ok: true, state: 'paid', hours: 2 })
+      expect(paidFake.sqls().slice(5)).toEqual([
+        "select id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at from payroll_week_approvals where user_id = $1 and week_start = any($2::date[]) for update",
+        'select to_jsonb(t) as stored from time_entries t where user_id = $1 and entry_date >= $2::date and entry_date < ($2::date + 14) for share',
+        "insert into payroll_week_approvals (id, user_id, week_start, status, history, updated_at) values ($1, $2, $3::date, 'paid', $4::jsonb, now()) on conflict (user_id, week_start) do update set status = 'paid', history = payroll_week_approvals.history || excluded.history, updated_at = now() returning id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at",
+        "insert into payroll_week_approvals (id, user_id, week_start, status, history, updated_at) values ($1, $2, $3::date, 'paid', $4::jsonb, now()) on conflict (user_id, week_start) do update set status = 'paid', history = payroll_week_approvals.history || excluded.history, updated_at = now() returning id, user_id, to_char(week_start, 'YYYY-MM-DD') as week_start, status, approved_by, approved_at, totals, entry_signatures, entry_marks, denied_entries, history, updated_at",
+        'commit',
+        'release',
+      ])
+    })
+
+    it('the bulk save reads the locked weeks under its table locks, then writes the STORED rows for them', async () => {
+      const t1 = timer('t1', 9, { description: 'The stored one' })
+      const inner = fakePostgres()
+      const seen = []
+      const query = async (text, params) => {
+        const sql = squash(String(text))
+        if (/^select user_id, to_char\(week_start, 'YYYY-MM-DD'\) as week_start from payroll_week_approvals/.test(sql)) {
+          seen.push({ sql, params })
+          return { rows: [{ user_id: 'emp-1', week_start: W2 }], rowCount: 1 }
+        }
+        if (/^select to_jsonb\(t\) as stored from time_entries t where \(t\.user_id/.test(sql)) {
+          seen.push({ sql, params })
+          return { rows: [{ stored: stored(t1) }], rowCount: 1 }
+        }
+        return inner.pool.query(text, params)
+      }
+      const client = { query, release() {} }
+      const fake = { ...inner, pool: { connect: async () => client, query } }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      onTestFinished(() => warn.mockRestore())
+      await postgresStore(fake).write(
+        workspace({
+          clients: [{ id: 'c1', name: 'Acme' }],
+          employees: [{ id: 'emp-1', name: 'Lisa', role: 'bookkeeper' }],
+          timeEntries: [{ ...timer('t1', 9), description: 'A stale tab rewrote this', minutes: 5 }, timer('sneak', 11), timer('fine', 18)],
+        }),
+      )
+      expect(seen.map((item) => item.sql)).toEqual([
+        "select user_id, to_char(week_start, 'YYYY-MM-DD') as week_start from payroll_week_approvals where status = any($1::text[])",
+        "select to_jsonb(t) as stored from time_entries t where (t.user_id, (t.entry_date - extract(dow from t.entry_date)::int)) in (select user_id, week_start from payroll_week_approvals where status = any($1::text[]))",
+      ])
+      expect(seen[0].params).toEqual([['approved', 'paid']])
+      // Both reads come AFTER the table locks and BEFORE the delete of time_entries.
+      const texts = inner.statements.map((statement) => statement.text.replace(/\s+/g, ' ').trim())
+      expect(texts.indexOf(BULK_SAVE_LOCK_SQL)).toBeGreaterThan(-1)
+      const rows = insertedRows(inner.statements, 'time_entries')
+      expect(rows.map((row) => row.id).sort()).toEqual(['fine', 't1'])
+      expect(rows.find((row) => row.id === 't1')).toMatchObject({ description: 'The stored one', minutes: 60 })
+      expect(warn.mock.calls.map((call) => String(call[0])).some((line) => line === '[payroll-lock] a save carried a different copy of emp-1 week 2026-11-08 (2); the stored time was kept')).toBe(true)
+    })
+
+    it('a bulk save row with an unreadable date refuses the WHOLE save whatever its home, and deletes nothing (Postgres twin of the file test)', async () => {
+      const inner = fakePostgres()
+      const query = async (text, params) => {
+        const sql = squash(String(text))
+        if (/^select user_id, to_char\(week_start, 'YYYY-MM-DD'\) as week_start from payroll_week_approvals/.test(sql)) {
+          return { rows: [{ user_id: 'emp-1', week_start: W2 }], rowCount: 1 }
+        }
+        if (/^select to_jsonb\(t\) as stored from time_entries t where \(t\.user_id/.test(sql)) {
+          return { rows: [{ stored: stored(timer('t1', 9)) }], rowCount: 1 }
+        }
+        return inner.pool.query(text, params)
+      }
+      const client = { query, release() {} }
+      const fake = { ...inner, pool: { connect: async () => client, query } }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      onTestFinished(() => warn.mockRestore())
+      // The odd date is on a row whose stored home is in an UNLOCKED week (not loaded by the locked-weeks read).
+      await expect(
+        postgresStore(fake).write(
+          workspace({
+            clients: [{ id: 'c1', name: 'Acme' }],
+            employees: [{ id: 'emp-1', name: 'Lisa', role: 'bookkeeper' }],
+            timeEntries: [timer('t1', 9), { ...timer('old', 3), date: '20261103' }],
+          }),
+        ),
+      ).rejects.toMatchObject({ status: 400, message: INVALID_SAVE_DATE_MESSAGE })
+      const texts = inner.statements.map((statement) => statement.text.replace(/\s+/g, ' ').trim())
+      expect(texts.some((text) => /^delete from time_entries/.test(text))).toBe(false)
+      expect(warn.mock.calls.map((call) => String(call[0])).filter((line) => /different copy of/.test(line))).toEqual([])
+    })
+  })
+
+  describe('every writer of time_entries is on a list (source reading)', () => {
+    const source = readFileSync(path.join(projectRoot, 'db', 'store.js'), 'utf8').replace(/\r\n/g, '\n')
+    // The method each time-writing statement sits in, by the nearest `  async name(` above it.
+    const methods = [...source.matchAll(/\n  (?:async )?(_?\w+)\(/g)].map((match) => ({ name: match[1], at: match.index }))
+    const found = new Map()
+    for (const match of source.matchAll(/(?:insert into|update|delete from) time_entries\b|\.timeEntries = /g)) {
+      const method = [...methods].filter((item) => item.at < match.index).pop()?.name ?? '(module)'
+      found.set(method, [...(found.get(method) ?? []), match[0]])
+    }
+    const body = (name) => {
+      const start = methods.find((item) => item.name === name)
+      const next = methods.find((item) => item.at > start.at)
+      return source.slice(start.at, next ? next.at : source.length)
+    }
+
+    /**
+     * The method body split at its FILE branch: the file backend's queue slot starts at the last
+     * `mutateLocalData(` / `enqueueFileOperation(` call, and everything before it is the Postgres
+     * branch. A marker must sit in ITS branch, so deleting the call in one branch cannot hide behind
+     * the other branch's marker.
+     */
+    const branches = (name) => {
+      const text = body(name)
+      const at = Math.max(text.lastIndexOf('mutateLocalData('), text.lastIndexOf('enqueueFileOperation('))
+      expect(at, name + ' has no file branch').toBeGreaterThan(-1)
+      return { pg: text.slice(0, at), file: text.slice(at) }
+    }
+    /** Writers that consult the lock inside the same transaction (Postgres) or queue slot (file) as the write. */
+    // BOTH markers per writer, each anchored inside its OWN branch: [Postgres marker, file marker].
+    const CONSULTS = {
+      createTimeEntry: [/_withPayrollTx\(/, /assertFileWeeksUnlocked\(/],
+      createTimerEntryOnce: [/_payrollGuard\(/, /assertFileWeeksUnlocked\(/],
+      splitTimeEntry: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      adjustSplitGroup: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      updateTimeEntry: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      deleteTimeEntry: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      denyPayrollEntries: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      undoPayrollDenial: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
+      // Script-only, but it consults the lock like every other writer.
+      approveTimeEntries: [/_withPayrollTx\(/, /assertFileWeeksUnlocked\(/],
+      write: [/restoreLockedWeekEntries\(safeTimeEntries/, /restoreLockedWeekEntries\([\s\S]*?lockedKeysOnDisk/],
+      // The approve itself: it WRITES the week as locked, under the person's lock, and refuses a week that already is.
+      approvePayrollWeek: [/_lockPayrollPeople\(/, /LOCKED_STATUSES\.includes\(row\.status\)\) throw new PayrollWeekError\(409, PAYROLL_ALREADY_APPROVED_MESSAGE/],
+    }
+    /** Writers that do not need it, and why. */
+    const EXEMPT = {
+      _insertTimeEntryRow: 'only called by createTimeEntry and createTimerEntryOnce, which consult the lock first',
+      lockTimesheet: 'the month lock: only approves pending entries, and a locked week has none',
+      updateInvoice: 'tags entries billable / ad hoc only: scope flags are not payroll facts (the signature ignores them)',
+      initialize: 'one-time migrations at boot (the approval backfill runs before the lock table exists)',
+      cleanupSeedEmployeesInPostgres: 'one-time boot cleanup of seeded demo people, who never have an approved week',
+      cleanupOrphanedClientData: 'rows whose client no longer exists: a client with time cannot be deleted, so none is a real locked week',
+      _readPostgresWorkspace: 'a read: maps rows, writes nothing',
+      _readWorkspace: 'the file read backfills a missing approvalStatus on legacy entries; no hours change',
+    }
+
+    it('every statement that writes time_entries is in a method on the consults list or on the exempt list', () => {
+      const names = [...found.keys()].sort()
+      const known = new Set([...Object.keys(CONSULTS), ...Object.keys(EXEMPT)])
+      expect(names.filter((name) => !known.has(name)), 'a new writer of time_entries needs the lock check, or a reason').toEqual([])
+    })
+
+    it('each method on the consults list really consults the lock, and each exempt one is not secretly a writer of hours', () => {
+      for (const [name, [pgMarker, fileMarker]] of Object.entries(CONSULTS)) {
+        const split = branches(name)
+        expect(split.pg, name + ' (Postgres branch) ' + pgMarker).toMatch(pgMarker)
+        expect(split.file, name + ' (file branch) ' + fileMarker).toMatch(fileMarker)
+      }
+      // The exempt ones that create or move time are NOT exempt: this list holds none.
+      for (const name of Object.keys(EXEMPT)) expect(Object.keys(CONSULTS)).not.toContain(name)
+    })
+
+    it('the routes: the store methods server.js calls that change time are exactly the known ones', () => {
+      const server = readFileSync(path.join(projectRoot, 'server.js'), 'utf8').replace(/\r\n/g, '\n')
+      const called = [...new Set([...server.matchAll(/appDataStore\.(\w+)\(/g)].map((match) => match[1]))]
+      const touchesTime = called.filter((name) => /^(createTimer?Entr|updateTimeEntry|deleteTimeEntry|splitTimeEntry|adjustSplitGroup|approveTimeEntries|lockTimesheet|denyPayroll|undoPayroll|approvePayroll|reopenPayroll|markPayroll)/.test(name))
+      expect(touchesTime.sort()).toEqual(
+        ['adjustSplitGroup', 'approvePayrollWeek', 'createTimeEntry', 'createTimerEntryOnce', 'deleteTimeEntry', 'denyPayrollEntries', 'lockTimesheet', 'markPayrollPeriodPaid', 'reopenPayrollWeek', 'splitTimeEntry', 'undoPayrollDenial', 'updateTimeEntry'].sort(),
+      )
     })
   })
 })

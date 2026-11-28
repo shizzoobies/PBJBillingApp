@@ -269,9 +269,9 @@ describe('the bulk PUT runs the attach pass after a successful save', () => {
 })
 
 describe('GET /api/app-data hands out the version that came WITH its data', () => {
-  // 3200 (was 2600): the GET now drops Payroll review's week rows from what it serves.
+  // 5000 (was 3200): the GET also derives the person's locked weeks (payroll approvals ship 3).
   const block = () =>
-    routeBlock(/if \(normalizedPath === '\/api\/app-data'\) \{/, 3200)
+    routeBlock(/if \(normalizedPath === '\/api\/app-data'\) \{/, 5000)
 
   it('reads data and version together and never computes a version after the read', () => {
     const text = block()

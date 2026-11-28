@@ -32,6 +32,7 @@ import {
   RETAINER_PAID_ON_FLOOR,
   PackageApplyError,
   PayrollWeekError,
+  PayrollWeekLockedError,
   PlanCadenceMatchError,
   ProposalQuestionnaireError,
   ProposalStateError,
@@ -66,7 +67,25 @@ import {
   payrollHoursOf,
   restoredMessage,
   sentBackMessage,
+  weekdayDayText,
 } from './lib/payroll-week-approvals.js'
+import {
+  WEEKS_APPROVED_ON_PAYROLL_REVIEW_MESSAGE,
+  WEEKS_REOPENED_ON_PAYROLL_REVIEW_MESSAGE,
+  WEEKS_REVIEWED_ON_PAYROLL_REVIEW_MESSAGE,
+  lockedWeekMessage,
+  periodHasEnded,
+  periodNotEndedMessage,
+  weekNotEndedMessage,
+  approvedMessage,
+  normalizeApproveInput,
+  normalizePaidInput,
+  normalizeReopenInput,
+  periodWeekStarts,
+  reopenedMessage,
+  weekRangeText,
+} from './lib/payroll-week-lock.js'
+import { addDaysIso, isRealDate, sundayOf } from './lib/payroll-week-checks.js'
 import {
   allocateGroupMinutes,
   classifySplitTarget,
@@ -1160,6 +1179,9 @@ function assistantReadTools() {
       return diagnoseTimeLogging(data, {
         person: String(input.person ?? ''),
         today: todayIso(),
+        // The week lock is the third cause (payroll approvals ship 3); it is read
+        // from its own table, never from the workspace read.
+        payrollLocks: await appDataStore.listPayrollWeekStates(),
       })
     },
     diagnose_recurring_checklist: async (input) => {
@@ -1417,13 +1439,33 @@ async function sendTimeEntryBack({ entry, entryId, note, session, request }) {
   return { updated, week }
 }
 
-/** Payroll review ship 2: answer a store refusal (`PayrollWeekError`) in words, or rethrow. */
-function sendPayrollWeekRefusal(response, error) {
+/**
+ * Payroll review: answer a store refusal (`PayrollWeekError`, or the week
+ * lock's `PayrollWeekLockedError`) in words, or say it is not one. The week
+ * lock is 423 with `error: 'payroll_week_locked'` and the sentence in
+ * `message` (the shape every time page already reads, like the billing master's
+ * refusal); Approve week's holds ride along as `holds`.
+ */
+function sendPayrollWeekRefusal(response, error, role = 'owner') {
+  if (error instanceof PayrollWeekLockedError) {
+    // These routes are owner-only; the time routes pick the reader in the outer catch.
+    sendJson(response, 423, { error: 'payroll_week_locked', message: lockedWeekMessage(error.info, role) })
+    return true
+  }
   if (error instanceof PayrollWeekError) {
-    sendJson(response, error.status, { error: error.message })
+    sendJson(response, error.status, { error: error.message, ...(error.holds ? { holds: error.holds } : {}) })
     return true
   }
   return false
+}
+
+/**
+ * The Sunday weekStarts a person's weeks are locked for payroll, so a week an
+ * owner approved never gates logging later weeks (`listBlockingWeeks`).
+ */
+async function payrollLockedWeekStarts(userId) {
+  // Locked weeks AND weeks reopened after an approval: a week she has ever approved never gates later weeks.
+  return (await appDataStore.listPayrollWeekStates({ userIds: [userId] })).map((state) => state.weekStart)
 }
 
 /**
@@ -11344,7 +11386,30 @@ const server = createServer(async (request, response) => {
         // Payroll review's week rows ride the FILE backend's whole-file read
         // (with the full copies of denied entries): never served here, to
         // anyone. The page reads them through GET /api/payroll-weeks.
-        const { payrollWeekApprovals: _payrollRows, ...served } = scopeAppDataForSession(scopingSession, data)
+        const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data)
+        // THE PERSON'S LOCKED WEEKS (payroll approvals ship 3): a small DERIVED,
+        // read-only list, never stored in the workspace and never carried by the
+        // bulk save (the PUT below throws a copy away; `payrollWeekApprovals` is
+        // endpoint-owned and stripped above). Scoped like time entries are: a
+        // team member gets only their own weeks, an owner (or an owner previewing
+        // everyone) gets everyone's, because the owner's Time page shows everyone.
+        // Facts for the words "Approved for payroll" / "Paid" only.
+        const lockRows = await appDataStore.listPayrollWeekStates({
+          userIds: scopingSession.user.role === 'owner' ? null : [scopingSession.user.id],
+        })
+        const served = {
+          ...scopedData,
+          payrollWeekLocks: lockRows.map((lock) => ({
+            userId: lock.userId,
+            weekStart: lock.weekStart,
+            status: lock.status,
+            approvedByName: lock.approvedByName,
+            approvedAt: lock.approvedAt,
+            paidAt: lock.paidAt,
+            reopenedByName: lock.reopenedByName,
+            reopenedAt: lock.reopenedAt,
+          })),
+        }
         sendJson(response, 200, served, {
           [WORKSPACE_VERSION_HEADER]: workspaceVersion,
         })
@@ -11358,6 +11423,10 @@ const server = createServer(async (request, response) => {
         }
 
         const data = await readJsonBody(request)
+        // The derived list of locked weeks is read-only: a page sends back what it
+        // was given, and it is thrown away here (the lock lives in
+        // payroll_week_approvals, which only the approve / reopen / paid routes write).
+        if (data && typeof data === 'object') delete data.payrollWeekLocks
 
         // Wipe guard: write() wipes-and-reinserts every table from this
         // payload, so a structurally-empty body (a client glitch, or an
@@ -11467,6 +11536,15 @@ const server = createServer(async (request, response) => {
               message:
                 'The workspace is busy saving another change. Your changes are kept and will be saved again in a moment.',
             })
+            return
+          }
+          // A time entry in the payload carries a date that is not a real day
+          // (payroll lock: a save cannot carry a date the lock could not place).
+          // Nothing was written. Its own code, so the tab says so and stops
+          // retrying a save that would be refused again.
+          if (error instanceof PayrollWeekError) {
+            console.warn(`[bulk-save] REFUSED unreadable time entry date from ${session.user.id}`)
+            sendJson(response, error.status ?? 400, { error: 'invalid_save_date', message: error.message })
             return
           }
           // Log the full SQL/JS error server-side (visible in Railway logs);
@@ -11693,6 +11771,11 @@ const server = createServer(async (request, response) => {
             ? payload.clientId
             : ''
         const date = typeof payload?.date === 'string' ? payload.date : ''
+        // The week lock and the month lock read the day: anything but a real yyyy-mm-dd fails closed.
+        if (!isRealDate(date)) {
+          sendJson(response, 400, { error: 'Pick a valid date.' })
+          return
+        }
         const minutes = typeof payload?.minutes === 'number' ? payload.minutes : Number(payload?.minutes)
         // Legacy "work type" — the UI no longer surfaces it. We keep the DB
         // column populated so the not-null constraint is satisfied.
@@ -11901,6 +11984,7 @@ const server = createServer(async (request, response) => {
             (allData.weeklySubmissions ?? []).filter((entry) => entry.userId === employeeId),
             lockedPeriods,
             weekStartOf(todayIso()),
+            await payrollLockedWeekStarts(employeeId),
           )
           if (blockingWeeks.length > 0) {
             // Name EVERY blocking week so the bookkeeper submits them all in one
@@ -12032,8 +12116,9 @@ const server = createServer(async (request, response) => {
                 timeEntryId: entry.id,
                 employeeId,
                 clientId,
-                message: `Manual time entry from ${employeeLabel} needs approval — ${clientLabel}, ${hoursLabel}h on ${date}.`,
-                link: '/time-approvals',
+                message: `Manual time entry from ${employeeLabel} is waiting on Payroll review — ${clientLabel}, ${hoursLabel}h on ${weekdayDayText(date)}.`,
+                // Opens Payroll review ON THAT ENTRY'S WEEK.
+                link: `/time-approvals?section=payroll&week=${isRealDate(date) ? sundayOf(date) : ''}`,
                 appPublicUrl: getPublicAppUrl(request),
               })
             }
@@ -12065,21 +12150,8 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: 'Only owners can approve time entries' })
         return
       }
-      const payload = await readJsonBody(request)
-      const entryIds = Array.isArray(payload?.entryIds)
-        ? payload.entryIds.filter((id) => typeof id === 'string')
-        : []
-      if (entryIds.length === 0) {
-        sendJson(response, 400, { error: 'entryIds is required' })
-        return
-      }
-      const updated = await appDataStore.approveTimeEntries(entryIds, session.user.id)
-      await appDataStore.recordActivity(
-        session.user.id,
-        'time_entries_batch_approved',
-        `${updated} entr${updated === 1 ? 'y' : 'ies'}`,
-      )
-      sendJson(response, 200, { ok: true, approved: updated })
+      // RETIRED (payroll approvals ship 3): see the single-entry approve below.
+      sendJson(response, 409, { error: WEEKS_APPROVED_ON_PAYROLL_REVIEW_MESSAGE })
       return
     }
 
@@ -12224,6 +12296,7 @@ const server = createServer(async (request, response) => {
           ),
           lockedPeriods,
           weekStartOf(todayIso()),
+          await payrollLockedWeekStarts(holding.employeeId),
         )
         if (blockingWeeks.length > 0) {
           sendJson(response, 423, {
@@ -12316,6 +12389,7 @@ const server = createServer(async (request, response) => {
           sendJson(response, status, { error: error.message })
           return
         }
+        if (error instanceof PayrollWeekLockedError || error instanceof PayrollWeekError) throw error
         console.error('[time-entry-split] failed:', error)
         sendJson(response, 500, { error: 'Could not split this time entry — please try again.' })
       }
@@ -12425,6 +12499,7 @@ const server = createServer(async (request, response) => {
           (allData.weeklySubmissions ?? []).filter((entry) => entry.userId === first.employeeId),
           lockedPeriods,
           weekStartOf(todayIso()),
+          await payrollLockedWeekStarts(first.employeeId),
         )
         if (blockingWeeks.length > 0) {
           sendJson(response, 423, {
@@ -12455,6 +12530,7 @@ const server = createServer(async (request, response) => {
           sendJson(response, error.code === 'not_found' ? 404 : 400, { error: error.message })
           return
         }
+        if (error instanceof PayrollWeekLockedError || error instanceof PayrollWeekError) throw error
         console.error('[time-entry-split-adjust] failed:', error)
         sendJson(response, 500, { error: 'Could not adjust this split — please try again.' })
       }
@@ -12500,7 +12576,7 @@ const server = createServer(async (request, response) => {
         await appDataStore.listInvoiceEvidence({ periods: weekInvoiceMonths(weekStart) }),
         weekStart,
       )
-      sendJson(response, 200, { weekStart, weeks, invoiced, actions: { ok: true, sendBack: true, deny: true, undo: true } })
+      sendJson(response, 200, { weekStart, weeks, invoiced, actions: { ok: true, sendBack: true, deny: true, undo: true, approve: true, reopen: true, paid: true } })
       return
     }
 
@@ -12690,6 +12766,197 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    // ---- Payroll review, ship 3 (featreq-2f5e9874): Approve week, Reopen, Mark paid ----
+    // Owner only (the same gate as the four routes above), same-origin, never
+    // in preview, every body checked in lib/payroll-week-lock.js. The work is
+    // ONE transaction in the store, under the person's lock, and the week row
+    // it answers has the full copies of denied entries left off.
+    const weekRowForPage = (row) => ({
+      ...row,
+      deniedEntries: row.deniedEntries.map(({ entries: _copy, ...item }) => item),
+    })
+
+    // POST /api/payroll-weeks/approve: APPROVE WEEK for one person. The page
+    // sends the signature of every entry it looked at and the totals it showed;
+    // the store re-reads the week and refuses (409) when anything differs or
+    // anything still holds the week. Approving LOCKS the week: nobody changes
+    // its time until an owner reopens it.
+    if (normalizedPath === '/api/payroll-weeks/approve') {
+      const session = await requirePayrollWeekWriter(request, response)
+      if (!session) return
+      const checked = normalizeApproveInput(await readJsonBody(request))
+      if (!checked.ok) {
+        sendJson(response, checked.status ?? 400, { error: checked.error })
+        return
+      }
+      const { userId, weekStart, signatures, totals } = checked.value
+      // A week still in progress would be locked against the time the person is
+      // about to log: only a week that has ended can be approved.
+      if (addDaysIso(weekStart, 7) > todayIso()) {
+        sendJson(response, 409, { error: weekNotEndedMessage(weekStart) })
+        return
+      }
+      // A former team member's week is still approved and paid: look the person up whether active or not.
+      const [owner, personName, activeMember] = await Promise.all([
+        appDataStore.getTeamMember(session.user.id),
+        appDataStore.getPayrollPersonName(userId),
+        appDataStore.getTeamMember(userId),
+      ])
+      if (personName === null) {
+        sendJson(response, 404, { error: 'That person is not on the team.' })
+        return
+      }
+      let result
+      try {
+        result = await appDataStore.approvePayrollWeek({
+          userId,
+          weekStart,
+          signatures,
+          totals,
+          by: session.user.id,
+          byName: owner?.name ?? '',
+          personName,
+        })
+      } catch (error) {
+        if (sendPayrollWeekRefusal(response, error)) return
+        throw error
+      }
+      // Committed: what follows is best effort (logged), and the answer is still 200.
+      try {
+        await appDataStore.recordActivity(
+          session.user.id,
+          'payroll_week_approved',
+          `${userId} · week of ${weekStart} · ${result.hours.toFixed(2)}h`,
+        )
+      } catch (err) {
+        console.error('[payroll-weeks] approve activity failed:', err?.message || err)
+      }
+      try {
+        // Not told: an owner's own week, a week with no time (nothing to close for them), and a FORMER team
+        // member (no sign-in, no email: `getTeamMember` answers only for an active person).
+        if (userId !== session.user.id && activeMember && result.hours > 0) {
+          await notify(appDataStore, userId, 'payroll_week_approved', {
+            message: approvedMessage({ ownerName: owner?.name ?? '', weekStart }),
+            link: '/time',
+            appPublicUrl: getPublicAppUrl(request),
+          })
+        }
+      } catch (err) {
+        console.error('[notify] payroll_week_approved dispatch failed:', err?.message || err)
+      }
+      sendJson(response, 200, {
+        week: weekRowForPage(result.row),
+        stampedIds: result.stampedIds,
+        approvedBy: session.user.id,
+        approvedAt: result.row.approvedAt,
+      })
+      return
+    }
+
+    // POST /api/payroll-weeks/reopen: REOPEN an approved week, with a reason
+    // (required). Refused on a week that is not approved and on a PAID week.
+    // The history keeps the approval before it; the person is told why.
+    if (normalizedPath === '/api/payroll-weeks/reopen') {
+      const session = await requirePayrollWeekWriter(request, response)
+      if (!session) return
+      const checked = normalizeReopenInput(await readJsonBody(request))
+      if (!checked.ok) {
+        sendJson(response, checked.status ?? 400, { error: checked.error })
+        return
+      }
+      const { userId, weekStart, reason } = checked.value
+      const [owner, activeMember] = await Promise.all([appDataStore.getTeamMember(session.user.id), appDataStore.getTeamMember(userId)])
+      let result
+      try {
+        result = await appDataStore.reopenPayrollWeek({
+          userId,
+          weekStart,
+          reason,
+          by: session.user.id,
+          byName: owner?.name ?? '',
+        })
+      } catch (error) {
+        if (sendPayrollWeekRefusal(response, error)) return
+        throw error
+      }
+      try {
+        await appDataStore.recordActivity(session.user.id, 'payroll_week_reopened', `${userId} · week of ${weekStart}`)
+      } catch (err) {
+        console.error('[payroll-weeks] reopen activity failed:', err?.message || err)
+      }
+      try {
+        // A former team member is not told (no sign-in, no email).
+        if (userId !== session.user.id && activeMember) {
+          await notify(appDataStore, userId, 'payroll_week_reopened', {
+            message: reopenedMessage({ ownerName: owner?.name ?? '', weekStart, reason }),
+            link: '/time',
+            appPublicUrl: getPublicAppUrl(request),
+          })
+        }
+      } catch (err) {
+        console.error('[notify] payroll_week_reopened dispatch failed:', err?.message || err)
+      }
+      sendJson(response, 200, { week: weekRowForPage(result.row) })
+      return
+    }
+
+    // POST /api/payroll-weeks/paid: MARK PAY PERIOD PAID for these people. Per
+    // person, one transaction under their lock; a person is paid only when every
+    // week of the period in which they have time is approved. There is no
+    // un-pay and the person is not told. The answer says, per person, what
+    // happened (a person who was not ready is named, not an error).
+    if (normalizedPath === '/api/payroll-weeks/paid') {
+      const session = await requirePayrollWeekWriter(request, response)
+      if (!session) return
+      const checked = normalizePaidInput(await readJsonBody(request))
+      if (!checked.ok) {
+        sendJson(response, checked.status ?? 400, { error: checked.error })
+        return
+      }
+      const { userIds, periodStart } = checked.value
+      // A pay period still running cannot be marked paid: it would lock the current week against new time for good.
+      if (!periodHasEnded(addDaysIso(periodStart, 13), todayIso())) {
+        sendJson(response, 409, { error: periodNotEndedMessage(addDaysIso(periodStart, 13)) })
+        return
+      }
+      const owner = await appDataStore.getTeamMember(session.user.id)
+      let results
+      try {
+        results = await appDataStore.markPayrollPeriodPaid({
+          userIds,
+          weekStarts: periodWeekStarts(periodStart),
+          by: session.user.id,
+          byName: owner?.name ?? '',
+          today: todayIso(),
+        })
+      } catch (error) {
+        if (sendPayrollWeekRefusal(response, error)) return
+        throw error
+      }
+      const periodEnd = addDaysIso(periodStart, 13)
+      for (const answer of results.filter((item) => item.ok)) {
+        try {
+          await appDataStore.recordActivity(
+            session.user.id,
+            'payroll_period_paid',
+            `${answer.userId} · ${periodStart} to ${periodEnd} · ${answer.hours.toFixed(2)}h`,
+          )
+        } catch (err) {
+          console.error('[payroll-weeks] paid activity failed:', err?.message || err)
+        }
+      }
+      const shown = results.map((item) => (item.weeks ? { ...item, weeks: item.weeks.map(weekRowForPage) } : item))
+      const paidUserIds = results.filter((item) => item.ok).map((item) => item.userId)
+      sendJson(response, paidUserIds.length > 0 ? 200 : 409, {
+        ...(paidUserIds.length > 0 ? {} : { error: 'Nobody was marked paid: every week of the period has to be approved first.' }),
+        periodStart,
+        periodEnd,
+        results: shown,
+        paidUserIds,
+      })
+      return
+    }
+
     // Approve / reject / edit / delete a single time entry.
     const timeEntryActionMatch = normalizedPath.match(
       /^\/api\/time-entries\/([^/]+)(?:\/(approve|reject))?$/,
@@ -12718,14 +12985,10 @@ const server = createServer(async (request, response) => {
           sendJson(response, 403, { error: 'Only owners can approve time entries' })
           return
         }
-        const updated = await appDataStore.updateTimeEntry(entryId, {
-          approvalStatus: 'approved',
-          approvedBy: session.user.id,
-          approvedAt: new Date().toISOString(),
-          approvalNote: null,
-        })
-        await appDataStore.recordActivity(session.user.id, 'time_entry_approved', entryId)
-        sendJson(response, 200, updated)
+        // RETIRED (payroll approvals ship 3): entries are approved by approving
+        // the week on Payroll review, which also locks it. An old tab's button
+        // must not approve one entry without that.
+        sendJson(response, 409, { error: WEEKS_APPROVED_ON_PAYROLL_REVIEW_MESSAGE })
         return
       }
 
@@ -12881,7 +13144,13 @@ const server = createServer(async (request, response) => {
           // belongs to the OLD client, so drop it rather than leave it mismatched.
           patch.taskId = null
         }
-        if (typeof payload?.date === 'string' && payload.date) patch.date = payload.date
+        if (payload && Object.prototype.hasOwnProperty.call(payload, 'date') && payload.date !== undefined && payload.date !== null && payload.date !== '') {
+          if (typeof payload.date !== 'string' || !isRealDate(payload.date)) {
+            sendJson(response, 400, { error: 'Pick a valid date.' })
+            return
+          }
+          patch.date = payload.date
+        }
         // Reassign to another team member — owner only. Validate the target is
         // an active user so the user_id FK can never break.
         if (Object.prototype.hasOwnProperty.call(payload ?? {}, 'employeeId')) {
@@ -13153,20 +13422,9 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: 'Only owners can approve weekly timesheets' })
         return
       }
-      const submission = await appDataStore.approveWeeklySubmission(
-        weeklyApproveMatch[1],
-        session.user.id,
-      )
-      if (!submission) {
-        sendJson(response, 404, { error: 'No pending submission with that id' })
-        return
-      }
-      await appDataStore.recordActivity(
-        session.user.id,
-        'weekly_timesheet_approved',
-        `${submission.userId} · ${submission.weekStart}`,
-      )
-      sendJson(response, 200, submission)
+      // RETIRED (payroll approvals ship 3): a week is approved on Payroll review,
+      // which locks it. An old tab's button changes nothing.
+      sendJson(response, 409, { error: WEEKS_APPROVED_ON_PAYROLL_REVIEW_MESSAGE })
       return
     }
 
@@ -13186,23 +13444,9 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: 'Only owners can reject weekly timesheets' })
         return
       }
-      const payload = await readJsonBody(request)
-      const note = typeof payload?.note === 'string' ? payload.note : ''
-      const submission = await appDataStore.rejectWeeklySubmission(
-        weeklyRejectMatch[1],
-        session.user.id,
-        note,
-      )
-      if (!submission) {
-        sendJson(response, 404, { error: 'No pending submission with that id' })
-        return
-      }
-      await appDataStore.recordActivity(
-        session.user.id,
-        'weekly_timesheet_rejected',
-        `${submission.userId} · ${submission.weekStart}`,
-      )
-      sendJson(response, 200, submission)
+      // RETIRED (payroll approvals ship 3): whole weeks are not sent back any
+      // more; an entry is sent back from Payroll review.
+      sendJson(response, 409, { error: WEEKS_REVIEWED_ON_PAYROLL_REVIEW_MESSAGE })
       return
     }
 
@@ -13225,17 +13469,10 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: 'Only owners can reopen weekly timesheets' })
         return
       }
-      const submission = await appDataStore.reopenWeeklySubmission(weeklyReopenMatch[1])
-      if (!submission) {
-        sendJson(response, 404, { error: 'No approved submission with that id' })
-        return
-      }
-      await appDataStore.recordActivity(
-        session.user.id,
-        'weekly_timesheet_reopened',
-        `${submission.userId} · ${submission.weekStart}`,
-      )
-      sendJson(response, 200, submission)
+      // RETIRED (payroll approvals ship 3): a week is reopened on Payroll review
+      // (with a reason); this route flipped a week's entries back to pending
+      // without unlocking anything.
+      sendJson(response, 409, { error: WEEKS_REOPENED_ON_PAYROLL_REVIEW_MESSAGE })
       return
     }
 
@@ -21755,6 +21992,24 @@ const server = createServer(async (request, response) => {
       sendJson(response, 409, { error: 'billing_master_refused', message: error.message })
       return
     }
+    // THE WEEK LOCK (payroll approvals ship 3): every writer of time refuses a
+    // week that is approved or paid by throwing this, from inside its own
+    // transaction. Mapped HERE, once, like the billing master's refusal, so no
+    // time route (create, edit, delete, split, the timer's save) can turn it
+    // into a 500 or into its own "not saved" alarm.
+    // The sentence depends on who is reading: an employee is told who approved the week and whom to tell.
+    if (error instanceof PayrollWeekLockedError) {
+      let role = 'staff'
+      try {
+        const reader = await appDataStore.getUserSession(parseCookies(request.headers.cookie)[sessionCookieName])
+        if (reader?.user?.role === 'owner') role = 'owner'
+      } catch {
+        // An unreadable session is read as staff: the gentler words never offer a reopen.
+      }
+      sendPayrollWeekRefusal(response, error, role)
+      return
+    }
+    if (sendPayrollWeekRefusal(response, error)) return
     console.error(error)
     sendJson(response, 500, { error: 'Server error' })
   }

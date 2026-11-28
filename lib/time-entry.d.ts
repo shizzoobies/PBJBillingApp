@@ -165,4 +165,5 @@ export declare function listBlockingWeeks(
   submissions: ReadonlyArray<{ weekStart: string; status: string }>,
   lockedPeriods: Iterable<string> | undefined,
   todayWeekStart: string,
+  lockedWeekStarts?: Iterable<string>,
 ): BlockingWeek[]

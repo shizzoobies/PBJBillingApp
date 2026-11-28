@@ -364,7 +364,8 @@ describe('a refused billing-master write reaches the wire as a 409 sentence', ()
   it('maps it once, in the outer catch, above the generic 500', () => {
     const at = serverSource.lastIndexOf('if (error instanceof BillingMasterError) {')
     expect(at, 'the outer-catch mapping is gone').toBeGreaterThan(-1)
-    const tail = serverSource.slice(at, at + 400)
+    // 1800 (was 400): the week lock's mapping (payroll approvals ship 3) sits between the two.
+    const tail = serverSource.slice(at, at + 1800)
     expect(tail).toMatch(
       /sendJson\(response, 409, \{ error: 'billing_master_refused', message: error\.message \}\)/,
     )

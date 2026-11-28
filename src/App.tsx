@@ -23,8 +23,6 @@ import {
   adjustSplitGroupRequest,
   appendChecklistItemsRequest,
   applyTemplateToClientRequest,
-  approveTimeEntriesBatchRequest,
-  approveTimeEntryRequest,
   createChecklistRequest,
   createClientRequest,
   createStandardTemplateRequest,
@@ -82,18 +80,14 @@ import {
   type RecurringReimbursementCoverageInput,
   type StepSkipNextStep,
   addReimbursementRequest,
-  approveWeeklySubmissionRequest,
-  reopenWeeklySubmissionRequest,
   deletePlanRequest,
   deleteRecurringReimbursementRequest,
   deleteReimbursementRequest,
   lockTimesheetRequest,
-  rejectWeeklySubmissionRequest,
   submitWeeklyTimesheetRequest,
   updateRecurringReimbursementRequest,
   updateReimbursementRequest,
   logoutSession,
-  rejectTimeEntryRequest,
   removeChecklistSubItemRequest,
   removeChecklistSubSubItemRequest,
   reorderChecklistItemsRequest,
@@ -101,6 +95,7 @@ import {
   saveAppData,
   StaleWorkspaceApiError,
   ClientHasHistoryApiError,
+  InvalidSaveDateApiError,
   setChecklistViewersRequest,
   setPreviewUser,
   setTemplateViewersRequest,
@@ -138,6 +133,7 @@ import {
   type FirmSettings,
   type ChecklistSkip,
   type ItemDeletionRequest,
+  type PayrollWeekLock,
   type PendingTaskEdit,
   type PublicFirmSettings,
   type ServiceCategory,
@@ -151,6 +147,7 @@ import {
 import { readStoredTimer, sameStoredTimer, subscribeStoredTimer, writeStoredTimer } from './lib/timerStorage'
 import {
   isDuplicateSessionRefusal,
+  isPayrollLockRefusal,
   isTimerAlreadyLogged,
   stretchAlreadyIn,
   withSavedTimeEntry,
@@ -277,7 +274,7 @@ function isEditableElementFocused(): boolean {
 // big red "your work is NOT being saved — contact Alex" alarm, which means a
 // genuine connectivity/save failure. Only network errors and 5xx warrant that.
 function isCleanRejection(error: unknown): boolean {
-  return error instanceof ApiError && [400, 403, 409, 422, 423].includes(error.status)
+  return (error instanceof ApiError && [400, 403, 409, 422, 423].includes(error.status)) || isPayrollLockRefusal(error)
 }
 
 // Merge a series delete's answer into local state: the checklists it changed and
@@ -1067,6 +1064,18 @@ function App() {
             staleWorkspaceRef.current = true
             setStaleWorkspaceTitle('A client could not be deleted')
             setStaleWorkspaceDetail('Reload to put this client back. Nothing was deleted, and any change since your last save was not saved.')
+            setStaleWorkspaceMessage(error.message)
+            setDataSyncState('error')
+            saveWaitersRef.current = settleWorkspaceSaveWaiters(saveWaitersRef.current, null)
+            return
+          }
+          // The server refused a save carrying a time entry whose date is not a real day (payroll
+          // week lock) - nothing was written, and the same payload would be refused every tick. Latched
+          // like the two above: a notice with Reload, no retry loop.
+          if (error instanceof InvalidSaveDateApiError) {
+            staleWorkspaceRef.current = true
+            setStaleWorkspaceTitle('A time entry could not be saved')
+            setStaleWorkspaceDetail('Reload to get the current time entries. Nothing was saved, and any change since your last save was not saved.')
             setStaleWorkspaceMessage(error.message)
             setDataSyncState('error')
             saveWaitersRef.current = settleWorkspaceSaveWaiters(saveWaitersRef.current, null)
@@ -1963,9 +1972,10 @@ function App() {
         setDataSyncState('offline')
         return false
       }
-      if (isDuplicateSessionRefusal(error)) {
-        // The server refused a list naming one stretch twice. Nothing is
-        // unsaved, so this is not the "your work is not being saved" alarm.
+      if (isDuplicateSessionRefusal(error) || isPayrollLockRefusal(error)) {
+        // The server refused a list naming one stretch twice, or a week locked
+        // for payroll. Nothing is unsaved, so this is not the "your work is not
+        // being saved" alarm; the person reads the sentence.
         setDataSyncState('synced')
         throw error
       }
@@ -1995,58 +2005,17 @@ function App() {
         setDataSyncState('offline')
         return
       }
-      setDataSyncState('error')
-      throw error
-    }
-  }
-
-  const approveTimeEntry = async (entryId: string) => {
-    if (previewActiveRef.current) return
-    try {
-      setDataSyncState('saving')
-      const updated = await approveTimeEntryRequest(entryId)
-      applyServerDataUpdate((current) => ({
-        ...current,
-        timeEntries: current.timeEntries.map((entry) =>
-          entry.id === entryId ? updated : entry,
-        ),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
+      if (isPayrollLockRefusal(error)) {
+        // A week locked for payroll: a clean refusal, said in words by the page.
+        setDataSyncState('synced')
+        throw error
       }
       setDataSyncState('error')
       throw error
     }
   }
 
-  const rejectTimeEntry = async (entryId: string, note: string) => {
-    if (previewActiveRef.current) return
-    try {
-      setDataSyncState('saving')
-      const updated = await rejectTimeEntryRequest(entryId, note)
-      applyServerDataUpdate((current) => ({
-        ...current,
-        timeEntries: current.timeEntries.map((entry) =>
-          entry.id === entryId ? updated : entry,
-        ),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
-      }
-      setDataSyncState('error')
-      throw error
-    }
-  }
+
 
   // Payroll review (featreq-0b4e42a1): the server already saved the change
   // (send back, deny, Undo); this only brings this tab's copy in line, the
@@ -2055,56 +2024,54 @@ function App() {
     updated?: TimeEntry
     removedIds?: string[]
     restored?: TimeEntry[]
+    /** Approve week flipped these entries to approved. */
+    approved?: { ids: string[]; by: string; at: string | null }
+    /** A week was locked (approved or paid): the derived list the person's pages read. */
+    lock?: PayrollWeekLock
+    /** A week was reopened. */
+    unlock?: { userId: string; weekStart: string }
   }) => {
     if (previewActiveRef.current) return
     const removed = new Set(change.removedIds ?? [])
     const restored = change.restored ?? []
     const restoredIds = new Set(restored.map((entry) => entry.id))
+    const approvedIds = new Set(change.approved?.ids ?? [])
     applyServerDataUpdate((current) => ({
       ...current,
       timeEntries: [
         ...current.timeEntries
           .filter((entry) => !removed.has(entry.id) && !restoredIds.has(entry.id))
-          .map((entry) => (change.updated && entry.id === change.updated.id ? change.updated : entry)),
+          .map((entry) =>
+            approvedIds.has(entry.id)
+              ? {
+                  ...entry,
+                  approvalStatus: 'approved' as const,
+                  approvedBy: change.approved?.by,
+                  approvedAt: change.approved?.at ?? undefined,
+                }
+              : change.updated && entry.id === change.updated.id
+                ? change.updated
+                : entry,
+          ),
         ...restored,
       ],
+      ...(change.lock || change.unlock
+        ? {
+            payrollWeekLocks: [
+              ...(current.payrollWeekLocks ?? []).filter(
+                (lock) =>
+                  !(
+                    lock.userId === (change.lock?.userId ?? change.unlock?.userId) &&
+                    lock.weekStart === (change.lock?.weekStart ?? change.unlock?.weekStart)
+                  ),
+              ),
+              ...(change.lock ? [change.lock] : []),
+            ],
+          }
+        : {}),
     }))
   }
 
-  const approveTimeEntriesBatch = async (entryIds: string[]) => {
-    if (previewActiveRef.current || entryIds.length === 0) return
-    try {
-      setDataSyncState('saving')
-      await approveTimeEntriesBatchRequest(entryIds)
-      // Re-fetch is heavy; apply optimistic local approval instead.
-      const ids = new Set(entryIds)
-      const stamp = new Date().toISOString()
-      applyServerDataUpdate((current) => ({
-        ...current,
-        timeEntries: current.timeEntries.map((entry) =>
-          ids.has(entry.id)
-            ? {
-                ...entry,
-                approvalStatus: 'approved' as const,
-                approvedBy: sessionUser?.id,
-                approvedAt: stamp,
-                approvalNote: undefined,
-              }
-            : entry,
-        ),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
-      }
-      setDataSyncState('error')
-      throw error
-    }
-  }
 
   /**
    * Move scope tags the INVOICE save has already written (featreq-8cec48db).
@@ -2234,106 +2201,7 @@ function App() {
     }
   }
 
-  /**
-   * Owner approves a weekly submission. Mirrors the server's two-part
-   * transaction locally: the submission flips to 'approved' AND every
-   * pending time entry in that user's Sun-Sat week becomes 'approved'
-   * (with the calling owner as approver) so the per-entry approval queue
-   * empties in the same render as the weekly sign-off.
-   */
-  const approveWeeklySubmission = async (submissionId: string) => {
-    if (previewActiveRef.current) return
-    const reviewerId = sessionUser?.id
-    if (!reviewerId) return
-    try {
-      setDataSyncState('saving')
-      const updated = await approveWeeklySubmissionRequest(submissionId)
-      const reviewedAt = updated.reviewedAt ?? new Date().toISOString()
-      const weekStartDate = new Date(`${updated.weekStart}T12:00:00`)
-      const weekEndDate = new Date(weekStartDate)
-      weekEndDate.setDate(weekEndDate.getDate() + 7)
-      const weekEnd = weekEndDate.toISOString().slice(0, 10)
 
-      applyServerDataUpdate((current) => ({
-        ...current,
-        weeklySubmissions: (current.weeklySubmissions ?? []).map((entry) =>
-          entry.id === submissionId ? updated : entry,
-        ),
-        timeEntries: current.timeEntries.map((entry) => {
-          if (
-            entry.employeeId === updated.userId &&
-            entry.approvalStatus === 'pending' &&
-            entry.date >= updated.weekStart &&
-            entry.date < weekEnd
-          ) {
-            return {
-              ...entry,
-              approvalStatus: 'approved',
-              approvedBy: reviewerId,
-              approvedAt: reviewedAt,
-            }
-          }
-          return entry
-        }),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
-      }
-      setDataSyncState('error')
-      throw error
-    }
-  }
-
-  /**
-   * Owner REOPENS an approved week — the reverse of approve. The submission
-   * goes back to 'pending' (re-entering the review queue) and that week's
-   * approved time entries are un-sealed to 'pending', so the week can be edited
-   * (once the month is unlocked) and re-reviewed.
-   */
-  const reopenWeeklySubmission = async (submissionId: string) => {
-    if (previewActiveRef.current) return
-    try {
-      setDataSyncState('saving')
-      const updated = await reopenWeeklySubmissionRequest(submissionId)
-      const weekStartDate = new Date(`${updated.weekStart}T12:00:00`)
-      const weekEndDate = new Date(weekStartDate)
-      weekEndDate.setDate(weekEndDate.getDate() + 7)
-      const weekEnd = weekEndDate.toISOString().slice(0, 10)
-
-      applyServerDataUpdate((current) => ({
-        ...current,
-        weeklySubmissions: (current.weeklySubmissions ?? []).map((entry) =>
-          entry.id === submissionId ? updated : entry,
-        ),
-        timeEntries: current.timeEntries.map((entry) => {
-          if (
-            entry.employeeId === updated.userId &&
-            entry.approvalStatus === 'approved' &&
-            entry.date >= updated.weekStart &&
-            entry.date < weekEnd
-          ) {
-            return { ...entry, approvalStatus: 'pending', approvedBy: undefined, approvedAt: undefined }
-          }
-          return entry
-        }),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
-      }
-      setDataSyncState('error')
-      throw error
-    }
-  }
 
   /**
    * Owner rejects a weekly submission with a note. The submission row
@@ -2516,29 +2384,6 @@ function App() {
     }
   }
 
-  const rejectWeeklySubmission = async (submissionId: string, note: string) => {
-    if (previewActiveRef.current) return
-    try {
-      setDataSyncState('saving')
-      const updated = await rejectWeeklySubmissionRequest(submissionId, note)
-      applyServerDataUpdate((current) => ({
-        ...current,
-        weeklySubmissions: (current.weeklySubmissions ?? []).map((entry) =>
-          entry.id === submissionId ? updated : entry,
-        ),
-      }))
-      setDataSyncState('synced')
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setSessionUser(null)
-        setServerPersistenceEnabled(false)
-        setDataSyncState('offline')
-        return
-      }
-      setDataSyncState('error')
-      throw error
-    }
-  }
 
   const toggleChecklistItem = async (checklistId: string, itemId: string) => {
     if (previewActiveRef.current) return
@@ -4548,17 +4393,11 @@ function App() {
     adjustSplitGroup,
     updateTimeEntry,
     deleteTimeEntry,
-    approveTimeEntry,
-    rejectTimeEntry,
     applyPayrollEntryChange,
-    approveTimeEntriesBatch,
     applyScopeTagsLocally,
     lockTimesheet,
     unlockTimesheet,
     submitWeeklyTimesheet,
-    approveWeeklySubmission,
-    reopenWeeklySubmission,
-    rejectWeeklySubmission,
     addReimbursement,
     updateReimbursement,
     deleteReimbursement,

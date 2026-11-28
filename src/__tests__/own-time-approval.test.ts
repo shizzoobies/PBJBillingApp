@@ -207,7 +207,8 @@ describe('the routes use the one rule (read from server.js)', () => {
     // Everyone else's manual entry still pings the owners.
     const rest = server.slice(otherwise, server.indexOf('[notify] time_entry_manual dispatch failed', otherwise))
     expect(rest).toContain("'time_entry_manual'")
-    expect(rest).toContain('needs approval')
+    // Payroll approvals ship 3: the Approval queue is gone, so the notice says where the entry waits.
+    expect(rest).toContain('is waiting on Payroll review')
   })
 
   it('the edit route decides the sign-off through approvalAfterEdit, with the entry’s owner before the edit', () => {

@@ -1243,6 +1243,27 @@ export type WorkSession = {
 }
 
 /** A per-employee, per-month timesheet lock. Locking signs off the month. */
+/**
+ * A week an owner approved for payroll (or marked paid): LOCKED, so the person's
+ * time in it cannot be added to or changed (payroll approvals ship 3). A small
+ * DERIVED, READ-ONLY list the workspace read hands the page, scoped like time
+ * entries are (a team member gets only their own weeks, an owner everyone's).
+ * The page never writes it: the server throws a copy away if a save carries one,
+ * and the lock itself lives in an endpoint-owned table.
+ */
+export type PayrollWeekLock = {
+  userId: string
+  /** The Sunday the week starts on, yyyy-mm-dd. */
+  weekStart: string
+  /** 'reopened': an owner reopened a week she had approved (it is not locked, and never blocks logging). */
+  status: 'approved' | 'paid' | 'reopened'
+  approvedByName: string
+  approvedAt: string | null
+  paidAt: string | null
+  reopenedByName?: string
+  reopenedAt?: string | null
+}
+
 export type TimesheetLock = {
   id: string
   userId: string
@@ -2188,6 +2209,8 @@ export type AppData = {
    */
   recycledChecklists: Checklist[]
   timesheetLocks: TimesheetLock[]
+  /** The weeks locked for payroll (derived, read only; see `PayrollWeekLock`). Absent on an older server. */
+  payrollWeekLocks?: PayrollWeekLock[]
   /**
    * Weekly lock-for-review submissions. Owners see every user's
    * submissions; non-owners see only their own (server-scoped).
@@ -2507,6 +2530,9 @@ export type NotificationEvent =
   | 'time_entry_denied'
   /** An owner put back an entry of yours she had removed from payroll. */
   | 'time_entry_restored'
+  /** An owner approved your week for payroll (it is locked), or reopened it with a reason. */
+  | 'payroll_week_approved'
+  | 'payroll_week_reopened'
   | 'waiting_cleared'
   | 'waiting_on_requested'
   | 'waiting_on_done'

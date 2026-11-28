@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Printer } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { dateOnlyInZone, firmToday } from '../../lib/firm-time.js'
+import { dateOnlyInZone, firmTimeZone, firmToday } from '../../lib/firm-time.js'
 import {
   FLAG_LABELS,
   LONG_DAY_HOURS,
@@ -12,12 +12,17 @@ import {
   findOverlaps,
   lastCompletedWeekStart,
   payPeriodOf,
+  sundayOf,
 } from '../../lib/payroll-week-checks.js'
+import { approveWeekHolds, holdsSentence } from '../../lib/payroll-week-holds.js'
+import { periodHasEnded, periodNotEndedMessage, periodPaidEligibility, weekNotEndedMessage, weekRangeText } from '../../lib/payroll-week-lock.js'
 import {
   applyEntryMarks,
+  dayText,
   deniedMessage,
   entrySignature,
   instantDayText,
+  isWeekStart,
   payrollHoursOf,
   sentBackMessage,
   type InvoicedFact,
@@ -29,9 +34,12 @@ import {
   ApiError,
 } from '../lib/types'
 import {
+  approvePayrollWeekRequest,
   denyPayrollEntryRequest,
   fetchPayrollWeekRequest,
   markPayrollEntryRequest,
+  markPayrollPaidRequest,
+  reopenPayrollWeekRequest,
   sendBackPayrollEntryRequest,
   undoPayrollDenialRequest,
   type PayrollDenial,
@@ -39,6 +47,7 @@ import {
   type PayrollWeekState,
 } from '../lib/api'
 import { PrintHeader } from './PrintHeader'
+import { ApproveWeekBar, type WeekApprovalView } from './PayrollApproveWeek'
 import { displayHours, duplicateFullSliceIds, sumDisplayHours, sumPersonCosts } from '../lib/payrollAggregation'
 import {
   HOW_LOGGED_LABEL,
@@ -65,9 +74,35 @@ import {
   type PayrollPricing,
   type RateReadStatus,
 } from '../lib/payrollRows'
-import type { Checklist, Client, Employee, TimeEntry, WeeklySubmission } from '../lib/types'
+import type { Checklist, Client, Employee, PayrollWeekLock, TimeEntry, WeeklySubmission } from '../lib/types'
 import { currency, shortDate } from '../lib/utils'
 import {
+  CHANGED_AFTER_APPROVAL_LABEL,
+  CHANGED_AFTER_APPROVAL_SENTENCE,
+  MARK_ALL_PAID_LABEL,
+  MARK_PAID_CONFIRM_LABEL,
+  MARK_PAID_LABEL,
+  PAYCHECK_STATUS_TEXT,
+  PAYROLL_UPDATING_TEXT,
+  UNDO_ENDED_NOTE,
+  UNDO_ENDED_PAID_NOTE,
+  PAYCHECK_STATUS_UNREADABLE_TEXT,
+  earlierWaitingWeekText,
+  nobodyReadyText,
+  notMarkedText,
+  oldApprovalText,
+  reopenedStatusText,
+  approveConfirmText,
+  approvedStatusText,
+  approvedLineText,
+  markPersonPaidLabel,
+  OWNERS_NOT_INCLUDED_PAY_TEXT,
+  earlierWaitingText,
+  paidAllConfirmText,
+  paidConfirmText,
+  paidLineText,
+  removedAfterApprovalText,
+  reopenedLineText,
   DASH_MEANS_TEXT,
   CHANGED_KEY_TEXT,
   DENY_BUTTON_LABEL,
@@ -361,6 +396,8 @@ export function PayrollReviewSection({
   today = firmToday(),
   onEntryChange,
   ownerName = '',
+  ownerId = '',
+  initialWeek,
 }: {
   employees: Employee[]
   inactiveEmployees: Employee[]
@@ -370,12 +407,29 @@ export function PayrollReviewSection({
   submissions: WeeklySubmission[]
   /** The firm's day (yyyy-mm-dd); the page opens on the last week that has ended. */
   today?: string
-  /** Brings this tab's copy in line after a send-back, deny or Undo the server saved. */
-  onEntryChange?: (change: { updated?: TimeEntry; removedIds?: string[]; restored?: TimeEntry[] }) => void
+  /**
+   * Brings this tab's copy in line after a send-back, deny, Undo, Approve week or
+   * Reopen the server saved. `approved`: the entries Approve week flipped;
+   * `lock` / `unlock`: the week's entry in the derived list of locked weeks.
+   */
+  onEntryChange?: (change: {
+    updated?: TimeEntry
+    removedIds?: string[]
+    restored?: TimeEntry[]
+    approved?: { ids: string[]; by: string; at: string | null }
+    lock?: PayrollWeekLock
+    unlock?: { userId: string; weekStart: string }
+  }) => void
   /** The signed-in owner's name, for the notice preview ("Brittany removed ..."). */
   ownerName?: string
+  /** The signed-in owner's id: her own week is not "told". */
+  ownerId?: string
+  /** A Sunday (yyyy-mm-dd) the page should open on (a link from a notice); else the last full week. */
+  initialWeek?: string
 }) {
-  const [weekStart, setWeekStart] = useState(() => lastCompletedWeekStart(today))
+  const [weekStart, setWeekStart] = useState(() =>
+    initialWeek && isWeekStart(initialWeek) ? initialWeek : lastCompletedWeekStart(today),
+  )
   const [person, setPerson] = useState<string>(EVERYONE)
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [showPaycheck, setShowPaycheck] = useState(false)
@@ -507,22 +561,36 @@ export function PayrollReviewSection({
       ...(doubled.length > 0 ? { possible_duplicate: doubled.sort() } : {}),
     }
   }
+  /** A person's week row while it is approved or paid (the week is locked), else undefined. */
+  const lockedRowOf = (userId: string) => {
+    const row = rowOf(userId)
+    return row && (row.status === 'approved' || row.status === 'paid') ? row : undefined
+  }
   const marked = new Map<string, ReturnType<typeof applyEntryMarks>>()
   for (const entry of shownEntries) {
     const base = flags.get(entry.id) ?? []
-    marked.set(
-      entry.id,
-      live
-        ? applyEntryMarks(base, {
-            entry,
-            mark: rowOf(entry.employeeId)?.entryMarks[entry.id] ?? null,
-            personName: nameOfPerson(entry.employeeId),
-            partners: partnersOf(entry.id),
-            clientName: clientNameOf,
-            personNameOf: nameOfPerson,
-          })
-        : { flags: base, ok: null, tickable: [] },
-    )
+    const applied: ReturnType<typeof applyEntryMarks> = live
+      ? applyEntryMarks(base, {
+          entry,
+          mark: rowOf(entry.employeeId)?.entryMarks[entry.id] ?? null,
+          personName: nameOfPerson(entry.employeeId),
+          partners: partnersOf(entry.id),
+          clientName: clientNameOf,
+          personNameOf: nameOfPerson,
+        })
+      : { flags: base, ok: null, tickable: [] }
+    // An approved week stores what every entry looked like. An entry that no
+    // longer matches (a deploy hand-over, a direct write) is NEVER silent.
+    const locked = live ? lockedRowOf(entry.employeeId) : undefined
+    if (locked && locked.entrySignatures?.[entry.id] !== entrySignature(entry)) {
+      applied.flags.push({
+        kind: 'changed_after_approval',
+        tier: 'look',
+        label: CHANGED_AFTER_APPROVAL_LABEL,
+        sentence: CHANGED_AFTER_APPROVAL_SENTENCE,
+      })
+    }
+    marked.set(entry.id, applied)
   }
   const flagsOf = (entryId: string): MarkedFlag[] => marked.get(entryId)?.flags ?? []
 
@@ -537,8 +605,13 @@ export function PayrollReviewSection({
     )
   }
   const failed = (entryId: string, error: unknown) => {
+    // A 404 on one of the new routes is an older server during a deploy hand-over: say so, and never pretend it saved.
     const message =
-      error instanceof ApiError || error instanceof Error ? error.message : 'That did not save. Reload and try again.'
+      error instanceof ApiError && error.status === 404 && /^(approve|reopen):/.test(entryId)
+        ? PAYROLL_UPDATING_TEXT
+        : error instanceof ApiError || error instanceof Error
+          ? error.message
+          : 'That did not save. Reload and try again.'
     setRowError({ id: entryId, message })
     // A 409 means the screen was looking at something else: read again.
     if (error instanceof ApiError && (error.status === 409 || error.status === 404)) setReloadKey((key) => key + 1)
@@ -610,7 +683,8 @@ export function PayrollReviewSection({
       task: (part.taskId ? checklists.find((checklist) => checklist.id === part.taskId)?.title : part.taskLabel?.trim()) || '',
     }))
   const actionsFor = (entry: TimeEntry): RowActions | null => {
-    if (!live) return null
+    // A locked week has no per-entry actions: nothing can change.
+    if (!live || lockedRowOf(entry.employeeId)) return null
     const applied = marked.get(entry.id)
     const mark = rowOf(entry.employeeId)?.entryMarks[entry.id]
     const parts = blockOf(entry)
@@ -679,6 +753,171 @@ export function PayrollReviewSection({
     return row ? { row, denials: row.deniedEntries } : null
   }
 
+  const stampFormat = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: firmTimeZone(),
+  })
+  /** "Nov 16, 4:12 PM" in the firm's zone. */
+  const stampText = (iso?: string | null) => {
+    if (!iso || Number.isNaN(Date.parse(iso))) return ''
+    return stampFormat.format(new Date(iso))
+  }
+  const sessionUserId = ownerId
+  // What the old Approval queue showed: entries in EARLIER weeks still waiting for approval, by week and person.
+  const earlierWaiting = (() => {
+    const byWeek = new Map<string, Map<string, number>>()
+    let total = 0
+    for (const entry of entries) {
+      if (entry.approvalStatus !== 'pending' || typeof entry.date !== 'string' || entry.date >= weekStart) continue
+      if (!rosterIds.has(entry.employeeId) || (entry.clientId === '' && !entry.isAdministrative)) continue
+      const sunday = sundayOf(entry.date)
+      const people = byWeek.get(sunday) ?? new Map<string, number>()
+      people.set(entry.employeeId, (people.get(entry.employeeId) ?? 0) + 1)
+      byWeek.set(sunday, people)
+      total += 1
+    }
+    const weeks = [...byWeek.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([sunday, people]) => ({
+        weekStart: sunday,
+        people: [...people.entries()].map(([id, count]) => ({ id, name: nameOfPerson(id) || 'Someone', count })),
+      }))
+    return { total, weeks }
+  })()
+  const weekNotEnded = addDaysIso(weekStart, 7) > today
+  const firstOf = (name?: string) => (name ? firstNameOf(name) : '')
+  /** What Approve week, Reopen and the approved line say for one person's week (null on the read-only screen). */
+  const approvalFor = (week: PersonWeek): WeekApprovalView | null => {
+    if (!live) return null
+    const userId = week.employee.id
+    const row = rowOf(userId)
+    const state = row?.status ?? 'open'
+    const first = firstNameOf(week.employee.name)
+    // A former team member's week can still be approved, but nobody is told (no email, no sign-in).
+    const isFormer = Boolean(week.employee.inactiveAt)
+    const key = `approve:${userId}`
+    const history = row?.history ?? []
+    const lastOf = (action: string) => [...history].reverse().find((item) => item.action === action)
+    const approval = lastOf('approved')
+    const reopen = lastOf('reopened')
+    const paid = lastOf('paid')
+    const hoursNow = payrollHoursOf(week.entries)
+    const hoursOf = (value?: number) => (value ?? hoursNow).toFixed(2)
+    const checked = approveWeekHolds({
+      entries: week.entries,
+      neighbors: neighbors.filter((entry) => entry.employeeId === userId),
+      blockEntries: entries.filter((entry) => entry.groupId),
+      marks: row?.entryMarks ?? {},
+      personName: week.employee.name,
+      clientName: clientNameOf,
+      personNameOf: nameOfPerson,
+    })
+    // The figures plain, then what they leave out in the screen's own words (after the figures).
+    const figure = (amount: number | null) => (status !== 'ready' ? '' : amount === null ? '—' : currency.format(amount))
+    const cost = figure(week.cost)
+    const billable = figure(week.billable)
+    const leavesOut = [
+      ...(status === 'ready' ? unpricedNote(week.uncostedHours, 'cost').map((note) => `Pay at cost leaves out ${note}.`) : []),
+      ...(status === 'ready' ? unpricedNote(week.unbilledHours, 'bill').map((note) => `Billable leaves out ${note}.`) : []),
+    ]
+    const submitted = submissions.some((item) => item.userId === userId && item.weekStart === weekStart)
+    const inWeekIds = new Set(week.entries.map((entry) => entry.id))
+    const removedAfter = Object.keys(row?.entrySignatures ?? {}).filter((id) => !inWeekIds.has(id)).length
+    let line = ''
+    if (state === 'approved') {
+      line = approvedLineText(firstOf(approval?.byName), stampText(row?.approvedAt ?? approval?.at), hoursOf(row?.totals?.hours), first)
+    } else if (state === 'paid') {
+      line = paidLineText(instantDayText(paid?.at), hoursOf(row?.totals?.hours))
+    } else if (reopen && (!approval || (reopen.at ?? '') >= (approval.at ?? ''))) {
+      const before = [...history].reverse().find((item) => item.action === 'approved' && (item.at ?? '') <= (reopen.at ?? ''))
+      line = reopenedLineText({
+        by: firstOf(reopen.byName),
+        day: instantDayText(reopen.at),
+        reason: reopen.reason ?? '',
+        approvedDay: instantDayText(before?.at),
+        hours: before?.totals ? before.totals.hours.toFixed(2) : '',
+        person: first,
+      })
+    }
+    return {
+      state,
+      available: Boolean(live.actions.approve),
+      heldText: holdsSentence(checked.holds, { also: weekNotEnded }),
+      person: first,
+      notEndedText: weekNotEnded ? weekNotEndedMessage(weekStart) : '',
+      confirmText: approveConfirmText({
+        person: first,
+        weekRange: weekRangeText(weekStart),
+        hours: hoursOf(),
+        cost,
+        billable,
+        leavesOut,
+        stillOnScreen: checked.otherMarkWords,
+        notSubmitted: !isOwner(week.employee) && !submitted,
+        noTime: week.entries.length === 0,
+        told: userId !== sessionUserId && !isFormer,
+        former: isFormer,
+      }),
+      line,
+      extraLines: state !== 'open' && removedAfter > 0 ? [removedAfterApprovalText(removedAfter, state === 'paid')] : [],
+      busy: busyId === key,
+      error: rowError?.id === key ? rowError.message : '',
+      onApprove: () =>
+        void run(key, async () => {
+          const answer = await approvePayrollWeekRequest({
+            userId,
+            weekStart,
+            signatures: Object.fromEntries(week.entries.map((entry) => [entry.id, entrySignature(entry)])),
+            totals: {
+              hours: hoursNow,
+              costCents: status === 'ready' && week.cost !== null ? Math.round(week.cost * 100) : null,
+              billableCents: status === 'ready' && week.billable !== null ? Math.round(week.billable * 100) : null,
+              entries: week.entries.length,
+            },
+          })
+          onEntryChange?.({
+            approved: { ids: answer.stampedIds, by: answer.approvedBy, at: answer.approvedAt },
+            lock: {
+              userId,
+              weekStart,
+              status: 'approved',
+              approvedByName: ownerName,
+              approvedAt: answer.approvedAt,
+              paidAt: null,
+            },
+          })
+          takeRow(answer.week)
+          setStatusLine(approvedStatusText(first, weekRangeText(weekStart), userId !== sessionUserId && !isFormer, isFormer))
+        }),
+      onReopen: (reason) =>
+        void run(key, async () => {
+          const answer = await reopenPayrollWeekRequest({ userId, weekStart, reason })
+          // The reopened row REPLACES the locked one in this tab's derived list (the server serves it with
+          // status 'reopened'), so the Timesheet pill and the Submit plan agree with it before any reload.
+          const kept = answer.week.history ?? []
+          const approvedBefore = [...kept].reverse().find((item) => item.action === 'approved')
+          const reopenedNow = [...kept].reverse().find((item) => item.action === 'reopened')
+          onEntryChange?.({
+            lock: {
+              userId,
+              weekStart,
+              status: 'reopened',
+              approvedByName: approvedBefore?.byName ?? '',
+              approvedAt: approvedBefore?.at ?? null,
+              paidAt: null,
+              reopenedByName: reopenedNow?.byName ?? ownerName,
+              reopenedAt: reopenedNow?.at ?? null,
+            },
+          })
+          takeRow(answer.week)
+          setStatusLine(reopenedStatusText(first, weekRangeText(weekStart), userId !== sessionUserId && !isFormer, isFormer))
+        }),
+    }
+  }
+
   const weeks = people.map((member) =>
     buildPersonWeek(
       member,
@@ -711,11 +950,20 @@ export function PayrollReviewSection({
     const submitted = `submitted ${day(submission.submittedAt)}`.trim()
     if (submission.status === 'approved') {
       const on = day(submission.reviewedAt)
-      return `${submitted}, approved${on ? ` ${on}` : ''} (not locked)`
+      // The week's own record decides what "approved" means.
+      const record = rowOf(memberId)
+      if (lockedRowOf(memberId)) return `${submitted}, approved${on ? ` ${on}` : ''}`
+      const reopened = [...(record?.history ?? [])].reverse().find((item) => item.action === 'reopened')
+      if (reopened) return `${submitted}, reopened ${instantDayText(reopened.at)}`
+      return `${submitted}, ${oldApprovalText(on)}`
     }
     if (submission.status === 'rejected') return `${submitted}, week sent back`
     return submitted
   }
+
+  /** The submission part already says "approved" (so the status list does not say it twice). */
+  const isSubmittedAndApproved = (memberId: string) =>
+    submissions.some((item) => item.userId === memberId && item.weekStart === weekStart && item.status === 'approved')
 
   const owners = roster.filter(isOwner)
   const staffChoices = roster.filter(
@@ -741,6 +989,9 @@ export function PayrollReviewSection({
       </div>
 
       <p className="payroll-review-purpose no-print">{live ? REVIEW_ACTIONS_TEXT : REVIEW_ONLY_TEXT}</p>
+      {serverWeek && serverWeek.weekStart === weekStart && serverWeek.actions?.deny && !serverWeek.actions.approve ? (
+        <p className="payroll-review-rates is-error no-print">{PAYROLL_UPDATING_TEXT}</p>
+      ) : null}
       {live && statusLine ? (
         <p className="payroll-review-status-line no-print" role="status">
           {statusLine}
@@ -851,7 +1102,52 @@ export function PayrollReviewSection({
           entriesOf={(from, to) => within(from, to)}
           pricing={pricing}
           status={status}
+          isEveryone={person === EVERYONE}
+          canPay={Boolean(live?.actions.paid)}
+          reloadKey={reloadKey}
+          onPaid={(paidWeeks) => {
+            for (const row of paidWeeks) {
+              const approved = [...(row.history ?? [])].reverse().find((item) => item.action === 'approved')
+              const paidAt = [...(row.history ?? [])].reverse().find((item) => item.action === 'paid')?.at ?? null
+              onEntryChange?.({
+                lock: {
+                  userId: row.userId,
+                  weekStart: row.weekStart,
+                  status: 'paid',
+                  approvedByName: approved?.byName ?? '',
+                  approvedAt: row.approvedAt ?? null,
+                  paidAt,
+                },
+              })
+            }
+            setReloadKey((key) => key + 1)
+          }}
         />
+      ) : null}
+
+      {live && earlierWaiting.total > 0 ? (
+        <p className="payroll-review-earlier no-print" data-earlier-waiting="true">
+          {earlierWaitingText(earlierWaiting.total)}{' '}
+          {earlierWaiting.weeks.map((item, index) => (
+            <Fragment key={item.weekStart}>
+              {index > 0 ? ', ' : ''}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  // The week AND a Person filter that shows those entries (the one person, else Everyone).
+                  setWeekStart(item.weekStart)
+                  setPerson(item.people.length === 1 && item.people[0].id ? item.people[0].id : EVERYONE)
+                }}
+              >
+                {earlierWaitingWeekText(
+                  fmtDay(item.weekStart),
+                  item.people.map((entry) => ({ name: firstNameOf(entry.name), count: entry.count })),
+                )}
+              </button>
+            </Fragment>
+          ))}
+        </p>
       ) : null}
 
       <ul className="payroll-review-status" aria-label="Who is in this week">
@@ -860,6 +1156,11 @@ export function PayrollReviewSection({
             <strong>{week.employee.name}</strong>
             {` · ${hoursLine(week.hours)}`}
             {isOwner(week.employee) ? '' : ` · ${submissionLine(week.employee.id)}`}
+            {lockedRowOf(week.employee.id) && !(isSubmittedAndApproved(week.employee.id) && rowOf(week.employee.id)?.status !== 'paid')
+              ? rowOf(week.employee.id)?.status === 'paid'
+                ? ' · paid'
+                : ' · approved for payroll'
+              : ''}
             {` · ${flaggedText(week.flaggedEntries)}`}
             {week.longDays > 0 ? ` · ${plural(week.longDays, 'long day')}` : ''}
           </li>
@@ -881,7 +1182,7 @@ export function PayrollReviewSection({
         </>
       ) : null}
 
-      {shownEntries.length === 0 && !weeks.some((week) => (removedFor(week.employee.id)?.denials.length ?? 0) > 0) ? (
+      {person === EVERYONE && shownEntries.length === 0 && !weeks.some((week) => (removedFor(week.employee.id)?.denials.length ?? 0) > 0) ? (
         <p className="muted-text payroll-review-empty">No time logged this week.</p>
       ) : (
         weeks.map((week) => (
@@ -894,6 +1195,9 @@ export function PayrollReviewSection({
             blockSpans={blockSpans}
             status={status}
             actionsFor={live ? actionsFor : null}
+            approval={approvalFor(week)}
+            locked={Boolean(live && lockedRowOf(week.employee.id))}
+            paid={Boolean(live && rowOf(week.employee.id)?.status === 'paid')}
             removed={removedFor(week.employee.id)}
             describePart={(part) => ({ job: jobOf(part), task: taskOf(part) })}
             onUndo={undo}
@@ -918,6 +1222,9 @@ function PersonWeekTable({
   blockSpans,
   status,
   actionsFor,
+  approval,
+  locked,
+  paid,
   removed,
   describePart,
   onUndo,
@@ -933,6 +1240,12 @@ function PersonWeekTable({
   blockSpans: ReadonlyMap<string, BlockSpan>
   status: RateReadStatus
   actionsFor: ((entry: TimeEntry) => RowActions | null) | null
+  /** Approve week / the approved line for this person (null on the read-only screen). */
+  approval: WeekApprovalView | null
+  /** The week is approved or paid: no per-entry actions, and Undo has ended. */
+  locked: boolean
+  /** The week is PAID (cannot be reopened). */
+  paid: boolean
   removed: { row: PayrollWeekRow; denials: PayrollDenial[] } | null
   describePart: (part: TimeEntry) => { job: string; task: string }
   onUndo: (row: PayrollWeekRow, denial: PayrollDenial) => void
@@ -977,6 +1290,7 @@ function PersonWeekTable({
   return (
     <div className="payroll-review-person" data-person-id={week.employee.id}>
       <h3>{heading}</h3>
+      {approval ? <ApproveWeekBar view={approval} where="top" /> : null}
       {denials.length > 0 ? (
         <p className="payroll-review-removed-line">{removedHoursText(removedHours, removedElsewhere)}</p>
       ) : null}
@@ -1038,10 +1352,12 @@ function PersonWeekTable({
           ) : null}
         </div>
       )}
+      {approval && week.entries.length > 0 ? <ApproveWeekBar view={approval} where="bottom" /> : null}
       {removed && denials.length > 0 ? (
         <div className="payroll-review-removed" aria-label={`${REMOVED_HEADING}: ${week.employee.name}`}>
           <h4>{REMOVED_HEADING}</h4>
           <p className="muted-text">{STAFF_REMOVED_NOTE}</p>
+          {locked ? <p className="muted-text">{paid ? UNDO_ENDED_PAID_NOTE : UNDO_ENDED_NOTE}</p> : null}
           <ul>
             {denials.map((denial) => (
               <li key={denial.id} data-denial-id={denial.id}>
@@ -1058,7 +1374,7 @@ function PersonWeekTable({
                   {removedByText(firstNameOf(denial.deniedByName), instantDayText(denial.deniedAt), denial.note)}
                   {denial.parts.length > 1 ? ` · ${hoursText(denial.hours)} in all` : ''}
                 </div>
-                {confirmUndo === denial.id ? (
+                {locked ? null : confirmUndo === denial.id ? (
                   <div className="payroll-review-undo-confirm no-print" role="group" aria-label={UNDO_LABEL}>
                     <span>{undoConfirmText(personFirst)}</span>{' '}
                     <button
@@ -1359,6 +1675,10 @@ function PaycheckTotals({
   entriesOf,
   pricing,
   status,
+  canPay,
+  reloadKey,
+  onPaid,
+  isEveryone,
 }: {
   period: ReturnType<typeof payPeriodOf>
   today: string
@@ -1367,8 +1687,38 @@ function PaycheckTotals({
   entriesOf: (from: string, to: string) => TimeEntry[]
   pricing: PayrollPricing
   status: RateReadStatus
+  /** The server offers Mark paid (its capability marker). */
+  canPay: boolean
+  reloadKey: number
+  /** The week rows a Mark paid stamped, so the page can show them locked at once. */
+  onPaid: (rows: PayrollWeekRow[]) => void
+  /** The Person filter is Everyone (so the buttons act on the whole team shown). */
+  isEveryone: boolean
 }) {
   const [first, second] = period.weekStarts
+  // Payroll approvals ship 3: each person's two week rows, to say where they stand and to offer Mark paid.
+  const [weekRows, setWeekRows] = useState<Record<string, PayrollWeekRow[]> | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [confirmPay, setConfirmPay] = useState<{ userIds: string[]; text: string } | null>(null)
+  const [payMessage, setPayMessage] = useState('')
+  useEffect(() => {
+    if (!canPay) return
+    let alive = true
+    const controller = new AbortController()
+    const weekStarts = payPeriodOf(period.start).weekStarts
+    Promise.all(weekStarts.map((weekStart) => fetchPayrollWeekRequest(weekStart, controller.signal)))
+      .then((states) => {
+        if (!alive) return
+        setWeekRows(Object.fromEntries(weekStarts.map((weekStart, index) => [weekStart, states[index]?.weeks ?? []])))
+      })
+      .catch(() => {
+        if (alive) setWeekRows(null)
+      })
+    return () => {
+      alive = false
+      controller.abort()
+    }
+  }, [canPay, period.start, reloadKey])
   const firstEnd = addDaysIso(first, 6)
   const firstEntries = entriesOf(first, firstEnd)
   const secondEntries = entriesOf(second, addDaysIso(second, 6))
@@ -1384,7 +1734,17 @@ function PaycheckTotals({
     const billable = pricing.periodBillableOf(member.id, bothEntries)
     const uncosted = cost === null ? 0 : unpricedHours((entry) => pricing.costRateOn(entry.employeeId, entry.date), (entry) => !repeats.has(entry.id))
     const unbilled = billable === null ? 0 : unpricedHours((entry) => pricing.billRateOn(entry), (entry) => entry.billable)
+    // Where this person's two weeks stand (only when the server answered both weeks).
+    const standing = weekRows
+      ? periodPaidEligibility({
+          rows: period.weekStarts.map((weekStart) => weekRows[weekStart]?.find((row) => row.userId === member.id)),
+          hasTime: [mine(firstEntries).length > 0, mine(secondEntries).length > 0],
+          today,
+          periodEnd: period.end,
+        })
+      : null
     return {
+      standing,
       uncosted,
       unbilled,
       member,
@@ -1400,6 +1760,66 @@ function PaycheckTotals({
   const unfinished =
     today <= firstEnd ? 'Weeks 1 and 2 are not finished yet.' : today <= period.end ? 'Week 2 is not finished yet.' : ''
   const weekHead = (start: string) => `${fmtDay(start)} – ${fmtDay(addDaysIso(start, 6))}`
+  const periodRange = `${dayText(period.start)} - ${dayText(period.end)}`
+  const weekWord = (state: string) =>
+    state === 'approved' ? 'approved' : state === 'paid' ? 'paid' : state === 'no_time' ? 'no time' : 'not approved'
+  const standingText = (standing: (typeof rows)[number]['standing']) =>
+    !standing
+      ? '—'
+      : standing.state === 'paid'
+        ? 'Paid'
+        : standing.state === 'no_time'
+          ? 'No time'
+          : `Week 1: ${weekWord(standing.weeks[0])} · Week 2: ${weekWord(standing.weeks[1])}`
+  const readyRows = rows.filter((row) => row.standing?.state === 'ready')
+  const ended = periodHasEnded(period.end, today)
+  const leftOutRows = rows.filter((row) => row.standing?.state === 'not_ready')
+  const weeksNotApproved = (missing: number[]) =>
+    missing.length >= 2 ? 'weeks 1 and 2 not approved' : `week ${(missing[0] ?? 0) + 1} not approved`
+  /** Everyone who is not part of "Mark everyone", and why. */
+  const leftOutWords = [
+    ...leftOutRows.map((row) => `${row.member.name} (${weeksNotApproved(row.standing?.missing ?? [])})`),
+    ...rows.filter((row) => !row.standing).map((row) => `${row.member.name} (could not tell where their weeks stand; reload)`),
+    ...(isEveryone ? [OWNERS_NOT_INCLUDED_PAY_TEXT] : []),
+  ]
+  /** The period has ended and nobody can be marked: who, and which week is not approved. */
+  const nobodyReadyReasons = leftOutRows.map((row) => `${row.member.name} (${weeksNotApproved(row.standing?.missing ?? [])})`)
+  const askPay = (members: Employee[], text: string) => {
+    setPayMessage('')
+    setConfirmPay({ userIds: members.map((member) => member.id), text })
+  }
+  const pay = async () => {
+    if (!confirmPay) return
+    setPaying(true)
+    try {
+      const answer = await markPayrollPaidRequest({ userIds: confirmPay.userIds, periodStart: period.start })
+      const paidNames = answer.results
+        .filter((item) => item.ok)
+        .map((item) => rows.find((row) => row.member.id === item.userId)?.member.name ?? item.userId)
+      const notMarked = answer.results
+        .filter((item) => !item.ok)
+        .map((item) => {
+          const row = rows.find((entry) => entry.member.id === item.userId)
+          const name = row?.member.name ?? item.userId
+          return row?.standing?.state === 'not_ready' ? `${name} (${weeksNotApproved(row.standing.missing)})` : name
+        })
+      setPayMessage(
+        `${paidNames.length > 0 ? `Marked ${periodRange} as paid for ${listOf(paidNames)}.` : ''}${notMarked.length > 0 ? `${paidNames.length > 0 ? ' ' : ''}${notMarkedText(notMarked)}` : ''}`,
+      )
+      onPaid(answer.results.flatMap((item) => (item.ok ? item.weeks ?? [] : [])))
+    } catch (error) {
+      setPayMessage(
+        error instanceof ApiError && error.status === 404
+          ? PAYROLL_UPDATING_TEXT
+          : error instanceof Error
+            ? error.message
+            : 'That did not save. Reload and try again.',
+      )
+    } finally {
+      setPaying(false)
+      setConfirmPay(null)
+    }
+  }
   const totalCost = moneyTotal(rows.map((row) => row.cost))
   const totalBillable = moneyTotal(rows.map((row) => row.billable))
   const leftOut = (kind: 'cost' | 'bill') =>
@@ -1419,6 +1839,54 @@ function PaycheckTotals({
         {PAYCHECK_COUNTS_TEXT}
         {unfinished ? ` ${unfinished}` : ''}
       </p>
+      {canPay ? (
+        <div className="payroll-review-paid-controls no-print">
+          <p className="report-caption muted-text">{PAYCHECK_STATUS_TEXT}</p>
+          {!ended ? <p className="report-caption">{periodNotEndedMessage(period.end)}</p> : null}
+          {weekRows === null ? (
+            <p className="payroll-review-rates is-error" role="alert">
+              {PAYCHECK_STATUS_UNREADABLE_TEXT}
+            </p>
+          ) : ended && readyRows.length === 0 && nobodyReadyReasons.length > 0 ? (
+            <p className="report-caption">{nobodyReadyText(nobodyReadyReasons)}</p>
+          ) : null}
+          <button
+            type="button"
+            className="ghost-action"
+            disabled={paying || !ended || readyRows.length === 0}
+            onClick={() =>
+              askPay(
+                readyRows.map((row) => row.member),
+                paidAllConfirmText(
+                  readyRows.map((row) => row.member.name),
+                  periodRange,
+                  leftOutWords,
+                ),
+              )
+            }
+          >
+            {isEveryone ? MARK_ALL_PAID_LABEL : markPersonPaidLabel(shownLabel)}
+          </button>
+          {confirmPay ? (
+            <div className="payroll-review-sheet-body" role="group" aria-label="Mark pay period paid">
+              <p>{confirmPay.text}</p>
+              <div className="payroll-review-sheet-buttons">
+                <button type="button" className="primary-action" disabled={paying} onClick={() => void pay()}>
+                  {MARK_PAID_CONFIRM_LABEL}
+                </button>
+                <button type="button" className="ghost-action" disabled={paying} onClick={() => setConfirmPay(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {payMessage ? (
+            <p className="payroll-review-status-line" role="status">
+              {payMessage}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <div className="table-wrap">
         <table>
           <thead>
@@ -1429,12 +1897,14 @@ function PaycheckTotals({
               <th>Hours, both weeks</th>
               <th>Pay at cost</th>
               <th>Billable $</th>
+              {canPay ? <th>Status</th> : null}
+              {canPay ? <th className="no-print">Paid</th> : null}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="muted-text">
+                <td colSpan={canPay ? 8 : 6} className="muted-text">
                   No one to show for this pay period.
                 </td>
               </tr>
@@ -1447,6 +1917,21 @@ function PaycheckTotals({
                   <td>{hoursText(row.hours)}</td>
                   <td>{moneyPhrase(status, row.cost, unpricedNote(row.uncosted, 'cost'))}</td>
                   <td>{moneyPhrase(status, row.billable, unpricedNote(row.unbilled, 'bill'))}</td>
+                  {canPay ? <td data-standing={row.standing?.state ?? 'unknown'}>{standingText(row.standing)}</td> : null}
+                  {canPay ? (
+                    <td className="no-print">
+                      <button
+                        type="button"
+                        className="ghost-action"
+                        disabled={paying || !ended || row.standing?.state !== 'ready'}
+                        onClick={() =>
+                          askPay([row.member], paidConfirmText(row.member.name, periodRange, row.hours.toFixed(2)))
+                        }
+                      >
+                        {MARK_PAID_LABEL}
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
               ))
             )}
@@ -1471,6 +1956,8 @@ function PaycheckTotals({
               <td>
                 <strong>{moneyPhrase(status, totalBillable, leftOut('bill'))}</strong>
               </td>
+              {canPay ? <td /> : null}
+              {canPay ? <td className="no-print" /> : null}
             </tr>
           </tfoot>
         </table>

@@ -4,7 +4,7 @@ import {
   weekDayRangeLabel,
   type SubmitTarget,
 } from '../lib/timesheetSubmitPlan'
-import type { TimeEntry, TimesheetLock, WeeklySubmission } from '../lib/types'
+import type { PayrollWeekLock, TimeEntry, TimesheetLock, WeeklySubmission } from '../lib/types'
 import { formatHoursMinutes } from '../lib/utils'
 
 /**
@@ -34,6 +34,7 @@ export function SubmitTimesheetModal({
   entries,
   submissions,
   locks,
+  payrollWeeks,
   previewMode,
   onSubmit,
   onClose,
@@ -42,6 +43,8 @@ export function SubmitTimesheetModal({
   entries: readonly TimeEntry[]
   submissions: readonly WeeklySubmission[]
   locks: readonly TimesheetLock[]
+  /** Weeks approved for payroll, paid or reopened: never offered for Submit, never a blocker. */
+  payrollWeeks?: readonly PayrollWeekLock[]
   previewMode: boolean
   onSubmit: (weekStart: string) => Promise<void>
   onClose: () => void
@@ -55,8 +58,8 @@ export function SubmitTimesheetModal({
   // Recomputed whenever the workspace data changes — which is exactly what a
   // successful submit does, so the flow advances on its own.
   const plan = useMemo(
-    () => buildTimesheetSubmitPlan({ employeeId, entries, submissions, locks }),
-    [employeeId, entries, submissions, locks],
+    () => buildTimesheetSubmitPlan({ employeeId, entries, submissions, locks, payrollWeeks }),
+    [employeeId, entries, submissions, locks, payrollWeeks],
   )
 
   useEffect(() => {

@@ -217,6 +217,18 @@ export class ClientHasHistoryApiError extends ApiError {
   }
 }
 
+/**
+ * Thrown when the server refuses a bulk save because a time entry in it carries a date that is not a
+ * real day (400 `invalid_save_date`; payroll week lock). Nothing was saved. Like `ClientHasHistoryApiError`
+ * it is NOT retryable: the same payload would be refused again, so the caller latches and says reload.
+ */
+export class InvalidSaveDateApiError extends ApiError {
+  constructor(message: string) {
+    super(400, message)
+    this.name = 'InvalidSaveDateApiError'
+  }
+}
+
 export async function fetchAppData(signal: AbortSignal, previewAs?: string | null) {
   const url = previewAs
     ? `/api/app-data?previewAs=${encodeURIComponent(previewAs)}`
@@ -275,6 +287,12 @@ export async function saveAppData(data: AppData): Promise<{ refetch: boolean }> 
         response.status,
         parsed?.message || parsed?.error || `Failed to save app data (${response.status})`,
       )
+    }
+    if (response.status === 400) {
+      const body = (await response.clone().json().catch(() => null)) as { error?: string; message?: string } | null
+      if (body?.error === 'invalid_save_date') {
+        throw new InvalidSaveDateApiError(body.message ?? 'A time entry in this save has a date that is not a real day, so nothing was saved. Reload and try again.')
+      }
     }
     const message = await safeErrorMessage(response)
     throw new ApiError(response.status, message || `Failed to save app data (${response.status})`)
@@ -588,34 +606,6 @@ export async function deleteTimeEntryRequest(entryId: string) {
   }
 }
 
-/** Owner-only: approve a single pending/rejected time entry. */
-export async function approveTimeEntryRequest(entryId: string) {
-  const response = await apiFetch(`/api/time-entries/${encodeURIComponent(entryId)}/approve`, {
-    credentials: 'same-origin',
-    method: 'POST',
-  })
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(response.status, message || `Failed to approve entry (${response.status})`)
-  }
-  return (await response.json()) as TimeEntry
-}
-
-/** Owner-only: reject a time entry. A note is required. */
-export async function rejectTimeEntryRequest(entryId: string, note: string) {
-  const response = await apiFetch(`/api/time-entries/${encodeURIComponent(entryId)}/reject`, {
-    credentials: 'same-origin',
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ note }),
-  })
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(response.status, message || `Failed to reject entry (${response.status})`)
-  }
-  return (await response.json()) as TimeEntry
-}
-
 // ---- Payroll review, ship 2 (featreq-0b4e42a1) ----
 
 /** One denied entry (or block) as the page lists it: never the full stored copy. */
@@ -635,9 +625,26 @@ export type PayrollWeekRow = {
   userId: string
   weekStart: string
   status: 'open' | 'approved' | 'paid'
+  approvedBy?: string | null
+  approvedAt?: string | null
+  /** At approval: the server's own hours, and cost and billable cents AS THE SCREEN SHOWED THEM. */
+  totals?: { hours: number; costCents: number | null; billableCents: number | null; entries: number } | null
+  /** At approval: `{ <entry id>: <signature> }`. */
+  entrySignatures?: Record<string, string>
+  history?: PayrollWeekHistory[]
   entryMarks: Record<string, EntryMark>
   deniedEntries: PayrollDenial[]
   updatedAt: string | null
+}
+
+/** One line of a week's history: approved, reopened (with a reason) or paid. */
+export type PayrollWeekHistory = {
+  action: 'approved' | 'reopened' | 'paid'
+  by?: string
+  byName?: string
+  at?: string
+  reason?: string
+  totals?: { hours: number; costCents: number | null; billableCents: number | null; entries: number }
 }
 
 export type PayrollWeekState = {
@@ -645,7 +652,8 @@ export type PayrollWeekState = {
   weeks: PayrollWeekRow[]
   /** Which months' invoices already bill whose time (read only; for the deny confirm's warning). */
   invoiced?: InvoicedFact[]
-  actions: { ok: boolean; sendBack: boolean; deny: boolean; undo: boolean }
+  /** The capability marker: a server that does not send `approve`, `reopen` and `paid` does not know those routes (a deploy hand-over). */
+  actions: { ok: boolean; sendBack: boolean; deny: boolean; undo: boolean; approve?: boolean; reopen?: boolean; paid?: boolean }
 }
 
 async function payrollWeekPost<T>(path: string, body: unknown): Promise<T> {
@@ -701,19 +709,42 @@ export function undoPayrollDenialRequest(body: { userId: string; weekStart: stri
   return payrollWeekPost<{ restored: TimeEntry[]; week: PayrollWeekRow }>('/api/payroll-weeks/undo', body)
 }
 
-/** Owner-only: approve a batch of entries (e.g. "approve all for employee"). */
-export async function approveTimeEntriesBatchRequest(entryIds: string[]) {
-  const response = await apiFetch('/api/time-entries/approve-batch', {
-    credentials: 'same-origin',
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ entryIds }),
-  })
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(response.status, message || `Failed to approve entries (${response.status})`)
-  }
-  return (await response.json()) as { ok: boolean; approved: number }
+// ---- Payroll approvals, ship 3 (featreq-2f5e9874) ----
+
+/** Approve week for one person: the signature of every entry the page looked at and the totals it showed. */
+export function approvePayrollWeekRequest(body: {
+  userId: string
+  weekStart: string
+  signatures: Record<string, string>
+  totals: { hours: number; costCents: number | null; billableCents: number | null; entries: number }
+}) {
+  return payrollWeekPost<{ week: PayrollWeekRow; stampedIds: string[]; approvedBy: string; approvedAt: string | null }>(
+    '/api/payroll-weeks/approve',
+    body,
+  )
+}
+
+/** Reopen an approved week; a reason is required. */
+export function reopenPayrollWeekRequest(body: { userId: string; weekStart: string; reason: string }) {
+  return payrollWeekPost<{ week: PayrollWeekRow }>('/api/payroll-weeks/reopen', body)
+}
+
+/** What marking a pay period paid said about one person. */
+export type PayrollPaidResult = {
+  userId: string
+  ok: boolean
+  state: 'paid' | 'not_ready' | 'no_time'
+  weeks?: PayrollWeekRow[]
+  hours?: number
+  missing?: number[]
+}
+
+/** Mark the pay period that starts on `periodStart` paid for these people (no undo). */
+export function markPayrollPaidRequest(body: { userIds: string[]; periodStart: string }) {
+  return payrollWeekPost<{ periodStart: string; periodEnd: string; results: PayrollPaidResult[]; paidUserIds: string[] }>(
+    '/api/payroll-weeks/paid',
+    body,
+  )
 }
 
 /** Owner-only: lock a month for an employee (auto-approves pending entries). */
@@ -764,44 +795,6 @@ export async function submitWeeklyTimesheetRequest(weekStart: string) {
     throw new ApiError(
       response.status,
       message || `Failed to submit weekly timesheet (${response.status})`,
-    )
-  }
-  return (await response.json()) as WeeklySubmission
-}
-
-/** Owner approves a pending weekly submission. */
-export async function approveWeeklySubmissionRequest(submissionId: string) {
-  const response = await apiFetch(
-    `/api/timesheets/weekly-submissions/${encodeURIComponent(submissionId)}/approve`,
-    {
-      credentials: 'same-origin',
-      method: 'POST',
-    },
-  )
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(
-      response.status,
-      message || `Failed to approve weekly submission (${response.status})`,
-    )
-  }
-  return (await response.json()) as WeeklySubmission
-}
-
-/** Owner reopens an APPROVED weekly submission (un-approve → back to pending). */
-export async function reopenWeeklySubmissionRequest(submissionId: string) {
-  const response = await apiFetch(
-    `/api/timesheets/weekly-submissions/${encodeURIComponent(submissionId)}/reopen`,
-    {
-      credentials: 'same-origin',
-      method: 'POST',
-    },
-  )
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(
-      response.status,
-      message || `Failed to reopen weekly submission (${response.status})`,
     )
   }
   return (await response.json()) as WeeklySubmission
@@ -1520,27 +1513,6 @@ export async function deleteRecurringReimbursementRequest(id: string) {
       message || `Failed to delete recurring reimbursement (${response.status})`,
     )
   }
-}
-
-/** Owner rejects a pending weekly submission with a note (the rationale). */
-export async function rejectWeeklySubmissionRequest(submissionId: string, note: string) {
-  const response = await apiFetch(
-    `/api/timesheets/weekly-submissions/${encodeURIComponent(submissionId)}/reject`,
-    {
-      credentials: 'same-origin',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ note }),
-    },
-  )
-  if (!response.ok) {
-    const message = await safeErrorMessage(response)
-    throw new ApiError(
-      response.status,
-      message || `Failed to reject weekly submission (${response.status})`,
-    )
-  }
-  return (await response.json()) as WeeklySubmission
 }
 
 export async function toggleChecklistItemRequest(

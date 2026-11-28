@@ -1,5 +1,5 @@
 import type { TimeEntry, WorkSession } from './types'
-import { effectiveSessions, formatHoursMinutes, sessionMinutes } from './utils'
+import { formatHoursMinutes, sessionMinutes } from './utils'
 import { displayHours } from './payrollAggregation'
 
 /**
@@ -24,38 +24,36 @@ import { displayHours } from './payrollAggregation'
  * one split.
  */
 
+import {
+  CLOCK_EDITS_READABLE_FROM,
+  CLOCK_EDITS_READABLE_FROM_TEXT,
+  CLOCK_TOLERANCE_MINUTES,
+  buildSplitBlocks,
+  clockMismatchNote,
+  clockMismatchShortNote,
+  clockSpansOf,
+  howLogged,
+} from '../../lib/payroll-clock.js'
+import type { ClockSpans, HowLogged, SplitBlock } from '../../lib/payroll-clock.js'
+
+// The pure readers (clock spans, split blocks, the mismatch sentences, howLogged) live in
+// lib/payroll-clock.js so the SERVER can run them too (payroll approvals ship 3). They are
+// re-exported here so no importer changes.
+export {
+  CLOCK_EDITS_READABLE_FROM,
+  CLOCK_EDITS_READABLE_FROM_TEXT,
+  buildSplitBlocks,
+  clockMismatchNote,
+  clockMismatchShortNote,
+  clockSpansOf,
+  howLogged,
+}
+export type { ClockSpans, HowLogged, SplitBlock }
+
 type ClockEntry = Pick<
   TimeEntry,
   'minutes' | 'sessions' | 'startAt' | 'endAt' | 'groupId' | 'groupAllocation' | 'clientId'
 >
-
-export type ClockSpans = {
-  /** The stretches with real times, earliest start first (stored order is the order they were typed or added). */
-  spans: WorkSession[]
-  /** The EARLIEST start and the LATEST stop: what "Clock in" and "Clock out" mean. */
-  firstStart?: string
-  lastStop?: string
-  /** The time inside the stretches, in minutes. */
-  clockMinutes: number
-}
-
-export function clockSpansOf(entry: Pick<TimeEntry, 'sessions' | 'startAt' | 'endAt'>): ClockSpans {
-  const spans = effectiveSessions(entry)
-    .filter((span) => {
-      const start = new Date(span.startAt).getTime()
-      const end = new Date(span.endAt).getTime()
-      return !Number.isNaN(start) && !Number.isNaN(end) && end > start
-    })
-    .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
-  if (spans.length === 0) return { spans, clockMinutes: 0 }
-  const lastStopMs = Math.max(...spans.map((span) => new Date(span.endAt).getTime()))
-  return {
-    spans,
-    firstStart: spans[0].startAt,
-    lastStop: new Date(lastStopMs).toISOString(),
-    clockMinutes: spans.reduce((sum, span) => sum + sessionMinutes(span), 0),
-  }
-}
 
 /**
  * What one entry's single report row shows, in the units it is printed in: the
@@ -202,51 +200,6 @@ export function sheetNumbers() {
   })
 }
 
-/** The shares of one block of time split across clients, as the rows hold them now. */
-export type SplitBlock = {
-  mode: 'even' | 'custom' | 'full'
-  shares: number
-  /** Distinct CLIENTS among the shares. A share moved to administrative time has none. */
-  clients: number
-  /** The shares added up (what an even or custom split's rows total). */
-  minutes: number
-  /** Full mode repeats the block on every share: true while every share still holds the same time. */
-  uniform: boolean
-}
-
-const MODES = new Set(['even', 'custom', 'full'])
-
-/**
- * The split blocks among these entries, by group id. Hand it EVERY entry, not
- * just the period on screen: a share moved to another day still belongs to its
- * block, and its siblings are still shares of one.
- *
- * A group is left out, and nothing is then claimed about it, when its shape is
- * not known: a share with no recorded mode (a split made with "Log time
- * manually", which records none, or one saved before modes were recorded), or
- * shares that disagree about the mode.
- */
-export function buildSplitBlocks(entries: ReadonlyArray<ClockEntry>): Map<string, SplitBlock> {
-  const groups = new Map<string, ClockEntry[]>()
-  for (const entry of entries) {
-    if (!entry.groupId) continue
-    groups.set(entry.groupId, [...(groups.get(entry.groupId) ?? []), entry])
-  }
-  const blocks = new Map<string, SplitBlock>()
-  for (const [groupId, shares] of groups) {
-    const mode = shares[0].groupAllocation
-    if (!mode || !MODES.has(mode) || shares.some((share) => share.groupAllocation !== mode)) continue
-    const minutes = shares.map((share) => share.minutes)
-    blocks.set(groupId, {
-      mode,
-      shares: shares.length,
-      clients: new Set(shares.map((share) => share.clientId).filter(Boolean)).size,
-      minutes: minutes.reduce((sum, value) => sum + value, 0),
-      uniform: Math.max(...minutes) - Math.min(...minutes) < 1 / 60,
-    })
-  }
-  return blocks
-}
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -326,71 +279,6 @@ export function splitShortNote(entry: ClockEntry, blocks: ReadonlyMap<string, Sp
   return "This client's part of a shared block"
 }
 
-/** How far the time on the rows may sit from the clock time before the page says so (stamps and durations round a little). */
-const CLOCK_TOLERANCE_MINUTES = 1
-
-/**
- * Which way, if any, an entry's time on the report is not its clock time:
- *  - `typed`: an ordinary entry, or a full-mode share, whose minutes are not
- *    its stretches' total. Typing a duration is the one way an entry's time
- *    leaves its clock times, and the typed figure is what is billed and paid.
- *  - `parts`: a share of an even or custom split whose block's parts, added
- *    up, are not this entry's clock time. The parts are compared as a whole,
- *    since one is only part of the block; they stop adding up after an Adjust
- *    split that changes the total, a retyped part, time added to another part,
- *    or a part removed.
- * '' when they agree, when there are no clock times, and for a share whose
- * block is not known.
- */
-function mismatchKind(
-  entry: ClockEntry,
-  blocks: ReadonlyMap<string, SplitBlock>,
-  clock: ClockSpans,
-): { kind: '' | 'typed' | 'parts'; block?: SplitBlock } {
-  if (clock.spans.length === 0) return { kind: '' as const, block: undefined }
-  const block = entry.groupId ? blocks.get(entry.groupId) : undefined
-  if (entry.groupId && !block) return { kind: '' as const, block: undefined }
-  const carved = block !== undefined && block.mode !== 'full'
-  const onTheRows = carved ? block.minutes : entry.minutes
-  if (Math.abs(onTheRows - clock.clockMinutes) <= CLOCK_TOLERANCE_MINUTES) return { kind: '' as const, block: undefined }
-  return { kind: carved ? ('parts' as const) : ('typed' as const), block }
-}
-
-/**
- * The line under the Hours of the entry's first row (and on every row of a
- * sheet), only when the time on the rows does not come from the clock times.
- * It is about the ENTRY, never "this row": a row is one stretch, and the sheets
- * repeat the line on every row.
- *  - "Hours typed in. This entry's stretches add up to 1h 55m on the clock."
- *  - "The clients' parts of this block do not add up to the time on the clock
- *    (39m)." ("The parts" once the parts no longer sit one per client.)
- */
-export function clockMismatchNote(
-  entry: ClockEntry,
-  blocks: ReadonlyMap<string, SplitBlock>,
-  clock: ClockSpans,
-): string {
-  const { kind, block } = mismatchKind(entry, blocks, clock)
-  if (!kind) return ''
-  const clockTime = formatHoursMinutes(clock.clockMinutes)
-  if (kind === 'typed') return `Hours typed in. This entry's stretches add up to ${clockTime} on the clock.`
-  // The one part left of a block (its siblings deleted, or never more than
-  // one): singular, and it does not say why, since nothing records it.
-  if (block && block.shares === 1) {
-    return `This part's ${formatHoursMinutes(entry.minutes)} is not the whole time on the clock (${clockTime}).`
-  }
-  const whose = block && block.clients > 1 && block.clients === block.shares ? "The clients' parts" : 'The parts'
-  return `${whose} of this block do not add up to the time on the clock (${clockTime}).`
-}
-
-/** The short form under the Hours of every LATER row of a typed-hours entry; '' otherwise (a share's later rows carry `splitShortNote`). */
-export function clockMismatchShortNote(
-  entry: ClockEntry,
-  blocks: ReadonlyMap<string, SplitBlock>,
-  clock: ClockSpans,
-): string {
-  return mismatchKind(entry, blocks, clock).kind === 'typed' ? 'Hours typed in for this entry' : ''
-}
 
 /**
  * How an entry's time got onto the timesheet, for the person approving payroll.
@@ -446,33 +334,6 @@ export function clockMismatchShortNote(
  * must not accuse: editing clock times is an ordinary, allowed thing, owners do
  * it to their own time and to others' at review, and nothing says who or when.
  */
-export type HowLogged = 'manual' | 'timer_edited' | 'timer' | 'timer_unread' | 'no_clock'
-
-const onTheMinute = (iso: string) => {
-  const date = new Date(iso)
-  return date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0
-}
-
-/**
- * The first moment whose stretches can be read for edits: the start of a day
- * (Eastern, the firm's) twelve days after the edit form stopped rewriting clock
- * times on every save, so that a tab still running the old form is not
- * plausible. `CLOCK_EDITS_READABLE_FROM_TEXT` is the same day in words.
- */
-export const CLOCK_EDITS_READABLE_FROM = '2026-08-17T04:00:00.000Z'
-export const CLOCK_EDITS_READABLE_FROM_TEXT = 'Aug 17, 2026'
-const READABLE_FROM_MS = Date.parse(CLOCK_EDITS_READABLE_FROM)
-
-export function howLogged(entry: Pick<TimeEntry, 'entryMethod'>, clock: ClockSpans): HowLogged {
-  if (entry.entryMethod === 'manual') return 'manual'
-  if (clock.spans.length === 0) return 'no_clock'
-  const typed = (span: WorkSession) => onTheMinute(span.startAt) && onTheMinute(span.endAt)
-  const readable = (span: WorkSession) => new Date(span.startAt).getTime() >= READABLE_FROM_MS
-  if (clock.spans.some((span) => readable(span) && typed(span))) return 'timer_edited'
-  // On exact minutes, from before the form could be trusted: not known either way.
-  if (clock.spans.some((span) => !readable(span) && typed(span))) return 'timer_unread'
-  return 'timer'
-}
 
 /**
  * The words for it as a method: a sheet's "Logged" column, the week review's

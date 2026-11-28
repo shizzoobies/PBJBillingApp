@@ -170,6 +170,24 @@ describe('The capture form after a log', () => {
     expect(clientSelect()).toHaveValue('client-2')
   })
 
+  it('a week approved for payroll while the timer ran refuses the save in words, and the timer keeps running', async () => {
+    // Payroll approvals ship 3: the 423 sentence reaches the person, nothing is cleared, and the timer can still be cancelled.
+    const sentence =
+      "You can't add, change or delete time for Nov 8 - Nov 14: Brittany approved that week for payroll on Nov 16. If something is missing or wrong, tell Brittany; the week can be reopened."
+    const onStop = vi.fn().mockRejectedValue(new ApiError(423, sentence, 'payroll_week_locked'))
+    render(<Harness onStop={onStop} />)
+
+    fillAndStart()
+    fireEvent.click(stopButton())
+    // The page adds what to do with the timer that keeps running.
+    await screen.findByText(/Your timer is still running\. Note how long you worked, then press Cancel to stop it and tell Brittany\./)
+    expect(screen.getByText(/Brittany approved that week for payroll/)).toBeInTheDocument()
+
+    expect(stopButton()).toBeInTheDocument()
+    expect(detailBox()).toHaveValue('Reconciled the operating account.')
+    expect(taskBox()).toHaveValue('Quarter-end tidy-up')
+  })
+
   it('clears a group block too', async () => {
     render(<Harness />)
 

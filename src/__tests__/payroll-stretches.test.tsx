@@ -780,17 +780,13 @@ describe('Time by day and job: who set the clock times', () => {
     }
   })
 
-  // The approval screens are where time is signed off: the same reading, in
-  // the entry's Method line and as a chip beside "Manual".
-  it('Time Approvals shows it too (read from TimeApprovalsPage.tsx)', () => {
-    const source = readFileSync(resolve(__dirname, '../pages/TimeApprovalsPage.tsx'), 'utf8').replace(/\r\n/g, '\n')
-    expect(source).toContain(
-      "{entry.entryMethod === 'manual' ? 'Manual' : HOW_LOGGED_LABEL[howLogged(entry, clockSpansOf(entry))]}",
-    )
-    expect(source).toContain("{howLogged(entry, clockSpansOf(entry)) === 'timer_edited' ? (")
-    // Its own quiet chip, never the Manual badge's look: an edit is not an exception.
-    expect(source).toContain('<span className="clock-edited-chip" title={CLOCK_TIMES_EDITED_TITLE}>')
-    expect(source).toContain('{CLOCK_TIMES_EDITED_CHIP}')
+  // Payroll approvals ship 3 retired the Approval queue, whose rows carried this
+  // reading as a Method line and a chip. Payroll review is where time is signed
+  // off now: its Logged column reads the same rule (and says "Clock times edited"
+  // as a note), and the quiet chip's CSS stays as it was.
+  it('Payroll review shows it too (read from PayrollReviewSection.tsx)', () => {
+    const source = readFileSync(resolve(__dirname, '../components/PayrollReviewSection.tsx'), 'utf8').replace(/\r\n/g, '\n')
+    expect(source).toContain("const logged = row.logged === 'manual' ? '' : row.logged === 'timer_edited' ? 'Timer' : HOW_LOGGED_LABEL[row.logged]")
     const css = readFileSync(resolve(__dirname, '../App.css'), 'utf8')
     const chip = css.slice(css.indexOf('.clock-edited-chip {'), css.indexOf('}', css.indexOf('.clock-edited-chip {')))
     expect(chip).toContain('color: var(--muted);')

@@ -1,3 +1,4 @@
+import { PAYROLL_BUSY_MESSAGE } from '../../lib/payroll-week-lock.js'
 import { ApiError, type TimeEntry, type TimerState, type WorkSession } from './types'
 
 /**
@@ -20,6 +21,40 @@ export function isTimerAlreadyLogged(error: unknown): error is ApiError {
  */
 export function isDuplicateSessionRefusal(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 409 && error.code === 'duplicate_session'
+}
+
+/**
+ * The server refused because the week is approved for payroll (423,
+ * `payroll_week_locked`; payroll approvals ship 3). Nothing was saved and
+ * nothing is wrong: the sentence says what to do. A running timer is NEVER
+ * cleared on this (its time was not saved), and the person can Cancel it or
+ * ask an owner.
+ */
+export function isPayrollLockRefusal(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError)) return false
+  // A lock wait that timed out ("Another change to this person's time is being saved...") is
+  // just as clean and retryable: nothing was saved, nothing is cleared.
+  return (error.status === 423 && error.code === 'payroll_week_locked') || (error.status === 503 && error.message === PAYROLL_BUSY_MESSAGE)
+}
+
+/**
+ * What to do with a timer that keeps running because its week was approved or paid: note the time,
+ * Cancel the timer, tell the approver by name (read from the server's own sentence; "the owner who
+ * approved the week" when it names nobody). A paid week: the time goes in a later week.
+ *
+ * An OWNER gets the owner's sentence from the server ("Time for ..."). She is the one who can reopen
+ * the week, so she is told that, not to "tell the owner who approved the week".
+ */
+export function timerRefusedAdvice(message: string) {
+  if (/^Time for /.test(message)) {
+    return /was paid/.test(message)
+      ? 'Your timer is still running. Note how long you worked, then press Cancel to stop it and log that time in a later week.'
+      : 'Your timer is still running. Reopen the week on Payroll review and press Stop & log again, or press Cancel to discard the timer.'
+  }
+  const who =
+    /tell ([A-Z][\w'-]*)[.;]/.exec(message)?.[1] ?? /: ([A-Z][\w'-]*) approved that week/.exec(message)?.[1] ?? 'the owner who approved the week'
+  const paid = /has been paid/.test(message)
+  return `Your timer is still running. Note how long you worked, then press Cancel to stop it and tell ${who}${paid ? ' so the time can go in a later week' : ''}.`
 }
 
 /** The list with `saved` in it once: in place when it is already there, first when it is new. */

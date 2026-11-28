@@ -121,7 +121,7 @@ export declare function denialAuditTarget(args: { userId: string; weekStart: str
 
 /** A flag after her marks: `seen` = covered by a current OK tick (not counted). */
 export type MarkedFlag = Omit<PayrollFlag, 'tier' | 'kind'> & {
-  kind: PayrollFlag['kind'] | 'changed' | 'ok_changed'
+  kind: PayrollFlag['kind'] | 'changed' | 'ok_changed' | 'changed_after_approval'
   tier: PayrollFlag['tier'] | 'seen'
   seenBy?: string
 }

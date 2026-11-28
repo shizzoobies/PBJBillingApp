@@ -75,3 +75,16 @@ export function resolveApprovalSection(params: {
 
   return APPROVAL_SECTION_KEYS[0]
 }
+
+/**
+ * Which tab of Time Approvals is open (payroll approvals ship 3): Payroll review
+ * unless the link names another. The Approval queue is gone, so an old
+ * `?section=queue` or `#approval-queue` link lands on Payroll review too, where
+ * the entries waiting for approval are now. `?section=` beats a hash.
+ */
+export function activeApprovalTab(sectionParam: string | null, hash: string): 'payroll' | 'weekly' | 'locks' {
+  const key = sectionParam || hash.replace(/^#/, '')
+  if (key === 'weekly' || key === APPROVAL_SECTION_ANCHORS.weekly) return 'weekly'
+  if (key === 'locks' || key === APPROVAL_SECTION_ANCHORS.locks) return 'locks'
+  return 'payroll'
+}

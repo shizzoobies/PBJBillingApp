@@ -27,6 +27,9 @@ import {
   type TimeTaskOption,
 } from '../lib/timeTaskOptions'
 import { ApiError } from '../lib/types'
+import { lockedLabel } from '../../lib/payroll-week-lock.js'
+import { isPayrollLockRefusal, timerRefusedAdvice } from '../lib/timerStop'
+import { payrollLockFor } from '../lib/payrollLock'
 import type {
   Checklist,
   ChecklistTemplate,
@@ -35,6 +38,7 @@ import type {
   Role,
   TimeEntry,
   TimerState,
+  PayrollWeekLock,
   TimerStopResult,
   TimesheetLock,
   WeeklySubmission,
@@ -235,6 +239,8 @@ export function TimePage() {
   // would re-run that memo on every render there.
   const weeklySubmissions = useMemo(() => data.weeklySubmissions ?? [], [data.weeklySubmissions])
   const timesheetLocks = useMemo(() => data.timesheetLocks ?? [], [data.timesheetLocks])
+  // The weeks locked for payroll (derived, read only): scoped like the entries are.
+  const payrollLocks = useMemo(() => data.payrollWeekLocks ?? [], [data.payrollWeekLocks])
 
   // The recent-entries list is scoped to the shared report period. The live
   // timer and the manual / log form are unaffected — only the displayed list.
@@ -346,6 +352,7 @@ export function TimePage() {
           entries={visibleEntries}
           submissions={weeklySubmissions}
           locks={timesheetLocks}
+          payrollWeeks={payrollLocks}
           employees={data.employees}
           previewMode={previewMode}
           onSubmit={submitWeeklyTimesheet}
@@ -382,6 +389,7 @@ export function TimePage() {
           entries={sentBackEntries}
           role={role}
           locks={timesheetLocks}
+          payrollLocks={payrollLocks}
           timerRunning={Boolean(timer)}
           onUpdate={updateTimeEntry}
           onDelete={deleteTimeEntry}
@@ -399,6 +407,7 @@ export function TimePage() {
           }
           role={role}
           locks={timesheetLocks}
+          payrollLocks={payrollLocks}
           timerRunning={Boolean(timer)}
           onUpdate={updateTimeEntry}
           onDelete={deleteTimeEntry}
@@ -457,6 +466,7 @@ function WeeklySubmissionWidget({
   entries,
   submissions,
   locks,
+  payrollWeeks,
   employees,
   previewMode,
   onSubmit,
@@ -465,6 +475,7 @@ function WeeklySubmissionWidget({
   entries: TimeEntry[]
   submissions: WeeklySubmission[]
   locks: TimesheetLock[]
+  payrollWeeks?: PayrollWeekLock[]
   employees: Employee[]
   previewMode: boolean
   onSubmit: (weekStart: string) => Promise<void>
@@ -508,6 +519,10 @@ function WeeklySubmissionWidget({
     submission?.reviewedBy && submission.status !== 'pending'
       ? employees.find((employee) => employee.id === submission.reviewedBy)?.name
       : null
+  // A week an owner reopened after approving it is not "Approved by ..." any more (the Timesheet says the same).
+  const reopenedWeek = (payrollWeeks ?? []).find(
+    (lock) => lock.userId === activeEmployeeId && lock.weekStart === weekStart && lock.status === 'reopened',
+  )
 
   // Gray the button out when this click has nothing to send — an already
   // submitted or approved week used to leave it bright and clickable.
@@ -518,10 +533,11 @@ function WeeklySubmissionWidget({
         entries,
         submissions,
         locks,
+        payrollWeeks,
         viewedWeekStart: weekStart,
         previewMode,
       }),
-    [activeEmployeeId, entries, submissions, locks, weekStart, previewMode],
+    [activeEmployeeId, entries, submissions, locks, payrollWeeks, weekStart, previewMode],
   )
 
   return (
@@ -581,9 +597,14 @@ function WeeklySubmissionWidget({
           {submission?.status === 'pending' ? (
             <span className="status-pill">Pending review</span>
           ) : null}
-          {submission?.status === 'approved' ? (
+          {submission?.status === 'approved' && !reopenedWeek ? (
             <span className="status-pill">
               Approved{reviewer ? ` by ${reviewer}` : ''}
+            </span>
+          ) : null}
+          {reopenedWeek ? (
+            <span className="status-pill">
+              Reopened{reopenedWeek.reopenedByName ? ` by ${reopenedWeek.reopenedByName.split(' ')[0]}` : ''}
             </span>
           ) : null}
           {submission?.status === 'rejected' ? (
@@ -621,6 +642,7 @@ function WeeklySubmissionWidget({
           entries={entries}
           submissions={submissions}
           locks={locks}
+          payrollWeeks={payrollWeeks}
           previewMode={previewMode}
           onSubmit={onSubmit}
           onClose={() => setFlowOpen(false)}
@@ -1001,7 +1023,14 @@ export function TimeCapture({
     } catch (error) {
       // Surface a server block (e.g. "submit last week first") instead of a
       // silent failure — the timer stays running so no time is lost.
-      setStopError(error instanceof ApiError ? error.message : 'Could not log this time.')
+      setStopError(
+        error instanceof ApiError
+          ? // The timer keeps running when its week was approved: say what to do with it.
+            error.code === 'payroll_week_locked'
+            ? `${error.message} ${timerRefusedAdvice(error.message)}`
+            : error.message
+          : 'Could not log this time.',
+      )
     } finally {
       setBusy(false)
     }
@@ -2482,6 +2511,7 @@ function SentBackEntries({
   entries,
   role,
   locks,
+  payrollLocks,
   timerRunning,
   onUpdate,
   onDelete,
@@ -2494,6 +2524,7 @@ function SentBackEntries({
   entries: TimeEntry[]
   role: Role
   locks: TimesheetLock[]
+  payrollLocks: PayrollWeekLock[]
   timerRunning: boolean
   onUpdate: React.ComponentProps<typeof RecentTimeEntries>['onUpdate']
   onDelete: (entryId: string) => Promise<void>
@@ -2556,6 +2587,7 @@ function SentBackEntries({
               employeeLabel={employeeName(employees, entry.employeeId)}
               taskTitle={linkedTask ? linkedTask.title : entry.taskLabel ?? null}
               locked={monthLocked}
+              payrollLock={payrollLockFor(payrollLocks, entry)}
               timerRunning={timerRunning}
               employees={employees}
               clients={clients}
@@ -2584,6 +2616,7 @@ function RecentTimeEntries({
   reportPeriodControl,
   role,
   locks,
+  payrollLocks,
   timerRunning,
   onUpdate,
   onDelete,
@@ -2599,6 +2632,7 @@ function RecentTimeEntries({
   reportPeriodControl: ReactNode
   role: Role
   locks: TimesheetLock[]
+  payrollLocks: PayrollWeekLock[]
   timerRunning: boolean
   onUpdate: (
     entryId: string,
@@ -2684,6 +2718,7 @@ function RecentTimeEntries({
               employeeLabel={employeeName(employees, entry.employeeId)}
               taskTitle={linkedTask ? linkedTask.title : entry.taskLabel ?? null}
               locked={monthLocked}
+              payrollLock={payrollLockFor(payrollLocks, entry)}
               timerRunning={timerRunning}
               employees={employees}
               clients={clients}
@@ -2711,12 +2746,14 @@ function RecentTimeEntries({
   )
 }
 
-function TimeEntryRow({
+/** One entry of the Time page (exported for the tests that render it). */
+export function TimeEntryRow({
   entry,
   clientLabel,
   employeeLabel,
   taskTitle,
   locked,
+  payrollLock,
   timerRunning,
   employees,
   clients,
@@ -2733,6 +2770,8 @@ function TimeEntryRow({
   employeeLabel: string
   taskTitle: string | null
   locked: boolean
+  /** The entry's week is approved or paid for payroll: nothing can be changed (the server refuses too). */
+  payrollLock?: PayrollWeekLock | null
   timerRunning: boolean
   employees: Employee[]
   /** Clients the user may move this entry to (their visible list). */
@@ -2803,7 +2842,8 @@ function TimeEntryRow({
 
   // Pending and rejected entries are always editable; approved entries stay
   // editable until the month is locked. So a locked month is the only blocker.
-  const canEdit = !locked
+  // A week locked for payroll (approved or paid) is read only for everyone, owners included.
+  const canEdit = !locked && !payrollLock
   // Resume / Add-time stay inside the approval pipeline (pending or rejected),
   // and only make sense for entries that already track sessions.
   const canResumeOrAdd =
@@ -3044,7 +3084,7 @@ function TimeEntryRow({
         // A list naming one stretch twice is refused with its own sentence;
         // "the month may be locked" would send the person the wrong way.
         setError(
-          error instanceof ApiError && error.code === 'duplicate_session'
+          error instanceof ApiError && (error.code === 'duplicate_session' || isPayrollLockRefusal(error))
             ? error.message
             : 'Could not save — the month may be locked.',
         )
@@ -3065,8 +3105,12 @@ function TimeEntryRow({
         ...reassignPatch,
       })
       setEditing(false)
-    } catch {
-      setError('Could not save — the month may be locked.')
+    } catch (error) {
+      setError(
+        isPayrollLockRefusal(error)
+          ? error.message
+          : 'Could not save — the month may be locked.',
+      )
     } finally {
       setBusy(false)
     }
@@ -3077,8 +3121,12 @@ function TimeEntryRow({
     setError('')
     try {
       await onDelete(entry.id)
-    } catch {
-      setError('Could not delete — the month may be locked.')
+    } catch (error) {
+      setError(
+        isPayrollLockRefusal(error)
+          ? error.message
+          : 'Could not delete — the month may be locked.',
+      )
       setBusy(false)
     }
   }
@@ -3437,7 +3485,13 @@ function TimeEntryRow({
           </div>
         ) : null}
         <div className="entry-tags">
-          <StatusPill status={entry.approvalStatus} />
+          {payrollLock ? (
+            <span className="time-status-pill time-status-approved" data-payroll-lock={payrollLock.status}>
+              {lockedLabel(payrollLock.status)}
+            </span>
+          ) : (
+            <StatusPill status={entry.approvalStatus} />
+          )}
           {entry.entryMethod === 'manual' ? <ManualBadge /> : null}
           {/* Visible without opening the editor: this is the flag that decides
               how the time is billed, so it should not take a click to see. */}
@@ -3449,6 +3503,17 @@ function TimeEntryRow({
         ) : null}
         {entry.approvalStatus === 'rejected' && entry.approvalNote ? (
           <small className="entry-reject-note">Rejected: {entry.approvalNote}</small>
+        ) : null}
+        {payrollLock ? (
+          <small className="entry-locked-note" data-payroll-lock-note={payrollLock.status}>
+            {payrollLock.status === 'paid'
+              ? isOwner
+                ? 'This week was paid, so its time can no longer be changed. A correction goes in a later week.'
+                : `This week has been paid, so its time can't be changed. If something is wrong, tell ${payrollLock.approvedByName.split(' ')[0] || 'the owner who approved it'} so the time can go in a later week.`
+              : isOwner
+                ? 'This week is approved for payroll. Reopen it on Payroll review to change this time.'
+                : `This week is approved for payroll, so this time can't be changed. If something is wrong, tell ${payrollLock.approvedByName.split(' ')[0] || 'the owner who approved it'}.`}
+          </small>
         ) : null}
         {canEdit ? (
           <div className="entry-row-actions">

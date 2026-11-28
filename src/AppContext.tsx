@@ -15,6 +15,7 @@ import type {
   FirmSettings,
   ItemDeletionRequest,
   NewClientInput,
+  PayrollWeekLock,
   PendingTaskEdit,
   Role,
   ServiceCategory,
@@ -119,15 +120,19 @@ export type AppContextValue = {
     },
   ) => Promise<void>
   deleteTimeEntry: (entryId: string) => Promise<void>
-  approveTimeEntry: (entryId: string) => Promise<void>
-  rejectTimeEntry: (entryId: string, note: string) => Promise<void>
   /**
    * Payroll review (featreq-0b4e42a1): put what a send-back, a deny or an Undo
    * already saved on the server into this tab's copy (local only, never a
    * bulk save): the sent-back entry, the removed ids, the entries put back.
    */
-  applyPayrollEntryChange: (change: { updated?: TimeEntry; removedIds?: string[]; restored?: TimeEntry[] }) => void
-  approveTimeEntriesBatch: (entryIds: string[]) => Promise<void>
+  applyPayrollEntryChange: (change: {
+    updated?: TimeEntry
+    removedIds?: string[]
+    restored?: TimeEntry[]
+    approved?: { ids: string[]; by: string; at: string | null }
+    lock?: PayrollWeekLock
+    unlock?: { userId: string; weekStart: string }
+  }) => void
   /**
    * Move scope tags that the INVOICE save has already written (featreq-8cec48db).
    *
@@ -147,11 +152,8 @@ export type AppContextValue = {
    */
   submitWeeklyTimesheet: (weekStart: string) => Promise<void>
   /** Owner-only: approve a pending weekly submission. */
-  approveWeeklySubmission: (submissionId: string) => Promise<void>
   /** Owner-only: reopen an APPROVED weekly submission (un-approve → pending). */
-  reopenWeeklySubmission: (submissionId: string) => Promise<void>
   /** Owner-only: reject a pending weekly submission with a written note. */
-  rejectWeeklySubmission: (submissionId: string, note: string) => Promise<void>
   /**
    * Owner-only: add an expense reimbursement to a client. Shows up as a
    * line on the invoice for the month matching the `date`.

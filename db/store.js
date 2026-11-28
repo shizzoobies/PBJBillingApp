@@ -37,7 +37,23 @@ import {
   payrollHoursOf,
   signatureFields,
 } from '../lib/payroll-week-approvals.js'
-import { sundayOf } from '../lib/payroll-week-checks.js'
+import { addDaysIso, isRealDate, sundayOf } from '../lib/payroll-week-checks.js'
+import {
+  LOCKED_STATUSES,
+  REOPEN_NOT_APPROVED_MESSAGE,
+  PAYROLL_BUSY_MESSAGE,
+  WEEK_CHANGED_MESSAGE,
+  lockInfoOfRow,
+  lockedWeekMessage,
+  entryWeekKey,
+  periodPaidEligibility,
+  reopenPaidMessage,
+  restoreLockedWeekEntries,
+  restoreLogLine,
+  weekKey,
+  weekStateOfRow,
+} from '../lib/payroll-week-lock.js'
+import { approveWeekHolds, holdsSentence } from '../lib/payroll-week-holds.js'
 import { ENGAGEMENT_LIST_LIMIT } from '../lib/engagement-list-limit.js'
 import {
   bundlingPlan,
@@ -542,6 +558,102 @@ export function payrollUndoClientGoneMessage(name) {
 export const PAYROLL_UNDO_COPY_BROKEN_MESSAGE = 'This copy cannot be put back as it is. Tell Alex.'
 export const PAYROLL_UNDO_PERSON_GONE_MESSAGE =
   'This time cannot be put back: the person it belongs to is no longer in the app. Nothing was changed.'
+export { PAYROLL_BUSY_MESSAGE }
+export const INVALID_SAVE_DATE_MESSAGE = 'A time entry in this save has a date that is not a real day, so nothing was saved. Reload and try again.'
+export const PAYROLL_ALREADY_APPROVED_MESSAGE = 'This week is already approved. Reload to see it.'
+
+/**
+ * THE WEEK LOCK (payroll approvals ship 3; rules in lib/payroll-week-lock.js):
+ * a write to time dated in a person's week that is 'approved' or 'paid' is
+ * refused with this. Thrown by EVERY writer of `time_entries`, inside the
+ * same transaction (Postgres) or queue slot (file) as the write; the route
+ * layer maps it to 423 `payroll_week_locked` in one place (server.js).
+ */
+export class PayrollWeekLockedError extends Error {
+  constructor(info) {
+    super(lockedWeekMessage(info))
+    this.name = 'PayrollWeekLockedError'
+    this.code = 'payroll_week_locked'
+    this.status = 423
+    this.info = info
+  }
+}
+
+/** `[{ userId, date }]` as the distinct `[{ userId, weekStart }]` they fall in. */
+function payrollWeekPairs(pairs) {
+  const seen = new Map()
+  for (const { userId, date } of Array.isArray(pairs) ? pairs : []) {
+    // FAIL CLOSED: a day that cannot be read has no week to check, so it is refused,
+    // never skipped (Postgres reads "20261110" and "yesterday" as real dates).
+    if (!userId || !isRealDate(date)) throw new PayrollWeekError(400, 'Pick a valid date.')
+    const weekStart = sundayOf(date)
+    seen.set(weekKey(userId, weekStart), { userId, weekStart })
+  }
+  return [...seen.values()]
+}
+
+/** File backend: the locked weeks (as lock infos) among these `{ userId, date }` pairs, read from the data object itself. */
+function fileLockedWeeks(data, pairs) {
+  const rows = Array.isArray(data?.payrollWeekApprovals) ? data.payrollWeekApprovals : []
+  return payrollWeekPairs(pairs)
+    .map(({ userId, weekStart }) =>
+      rows.find((row) => row?.userId === userId && row?.weekStart === weekStart && LOCKED_STATUSES.includes(row?.status)),
+    )
+    .filter(Boolean)
+    .map((row) => lockInfoOfRow(mapPayrollWeekRow(row)))
+}
+
+/** File backend: throws `PayrollWeekLockedError` when any pair falls in a locked week. Call INSIDE the queue slot that writes. */
+function assertFileWeeksUnlocked(data, pairs) {
+  const [first] = fileLockedWeeks(data, pairs)
+  if (first) throw new PayrollWeekLockedError(first)
+}
+
+/** The day a row read with the lock columns names (to_char text, or a Date column on a plain select). */
+const rowDay = (row) => row.day ?? (row.entry_date instanceof Date ? row.entry_date.toISOString().slice(0, 10) : String(row.entry_date ?? '').slice(0, 10))
+
+/** `{ userId, date }` pairs of app-shaped entries. */
+const pairsOf = (entries) => (Array.isArray(entries) ? entries : []).map((entry) => ({ userId: entry.employeeId, date: entry.date }))
+
+/**
+ * `{ userId, date }` pairs of entries AS STORED (file JSON can carry old or imported dates with a time part,
+ * '2026-11-10T00:00:00.000Z'): the day is the first ten characters, then still checked strictly. A date a client
+ * SENDS goes through `pairsOf` and is never trimmed.
+ */
+const storedPairsOf = (entries) =>
+  (Array.isArray(entries) ? entries : []).map((entry) => ({
+    userId: entry.employeeId,
+    date: typeof entry.date === 'string' ? entry.date.slice(0, 10) : entry.date,
+  }))
+
+/**
+ * What Approve week checks, shared by both backends. `entries` are the
+ * person's entries dated in the week, as the store holds them. Throws a
+ * `PayrollWeekError` (409) when the screen was looking at something else (the
+ * set of entries or any signature or the hours differ) or when anything still
+ * holds the week (the SAME function the page calls).
+ */
+function evaluateApproval({ entries, neighbors, blockEntries, row, signatures, totals, personName }) {
+  const sent = signatures ?? {}
+  const sentIds = Object.keys(sent)
+  if (
+    sentIds.length !== entries.length ||
+    entries.some((entry) => !Object.prototype.hasOwnProperty.call(sent, entry.id) || sent[entry.id] !== entrySignature(entry))
+  ) {
+    throw new PayrollWeekError(409, WEEK_CHANGED_MESSAGE)
+  }
+  const hours = payrollHoursOf(entries)
+  if (!totals || Math.abs(hours - totals.hours) > 0.005 || totals.entries !== entries.length) {
+    throw new PayrollWeekError(409, WEEK_CHANGED_MESSAGE)
+  }
+  const check = approveWeekHolds({ entries, neighbors, blockEntries, marks: row?.entryMarks ?? {}, personName })
+  if (check.held) {
+    const error = new PayrollWeekError(409, holdsSentence(check.holds))
+    error.holds = check.holds
+    throw error
+  }
+  return { hours }
+}
 
 const isoText = (value) => {
   if (!value) return null
@@ -11458,6 +11570,45 @@ export class AppDataStore {
         // is the same one `createClient` gives a brand-new hourly client.
         const currentRatePeriod = firmToday().slice(0, 7)
 
+        // THE WEEK LOCK AND THE BULK SAVE. The delete below takes every time
+        // entry and the insert puts the page's copy back. For every person-week
+        // that is approved or paid, what goes back is what is STORED (read here,
+        // under the table locks, before the delete): the payload's copy of a
+        // locked row is ignored, a locked row the payload lacks is kept, a new
+        // row dated into a locked week is dropped and a row moved into one stays
+        // where it was (restoreLockedWeekEntries). Weeks that are not locked
+        // follow the payload as always.
+        const lockedWeekRows = await client.query(
+          `select user_id, to_char(week_start, 'YYYY-MM-DD') as week_start from payroll_week_approvals where status = any($1::text[])`,
+          [LOCKED_STATUSES],
+        )
+        const lockedKeys = new Set(lockedWeekRows.rows.map((item) => weekKey(item.user_id, item.week_start)))
+        let timeEntriesToInsert = safeTimeEntries
+        if (lockedKeys.size > 0) {
+          const lockedStored = await client.query(
+            `select to_jsonb(t) as stored
+               from time_entries t
+              where (t.user_id, (t.entry_date - extract(dow from t.entry_date)::int))
+                    in (select user_id, week_start from payroll_week_approvals where status = any($1::text[]))`,
+            [LOCKED_STATUSES],
+          )
+          const stored = lockedStored.rows.map((item) => mapStoredTimeEntryJson(item.stored))
+          const known = new Set(stored.map((entry) => entry.id))
+          // A row the payload moves INTO a locked week: where is it stored now?
+          const landing = safeTimeEntries.filter((entry) => !known.has(entry.id) && lockedKeys.has(entryWeekKey(entry)))
+          if (landing.length > 0) {
+            const homes = await client.query(
+              `select to_jsonb(t) as stored from time_entries t where id = any($1::text[])`,
+              [landing.map((entry) => entry.id)],
+            )
+            stored.push(...homes.rows.map((item) => mapStoredTimeEntryJson(item.stored)))
+          }
+          const restored = restoreLockedWeekEntries(safeTimeEntries, stored, lockedKeys)
+          if (restored.invalid.length > 0) throw new PayrollWeekError(400, INVALID_SAVE_DATE_MESSAGE)
+          timeEntriesToInsert = restored.entries
+          const line = restoreLogLine(restored.differed)
+          if (line) console.warn(line)
+        }
         lap('snapshots')
         await client.query('delete from checklist_items')
         await client.query('delete from checklists')
@@ -11594,7 +11745,7 @@ export class AppDataStore {
           columns: TIME_ENTRY_BULK_COLUMNS,
           casts: TIME_ENTRY_BULK_CASTS,
           literals: TIME_ENTRY_BULK_LITERALS,
-          rows: safeTimeEntries.map(timeEntryBulkRow),
+          rows: timeEntriesToInsert.map(timeEntryBulkRow),
         })
         lapTable('time_entries')
 
@@ -12398,6 +12549,9 @@ export class AppDataStore {
         // Payroll review's week rows (marks, denied entries): endpoint-owned.
         // A stale tab's copy must never put back a mark or lose a denied copy.
         payrollWeekApprovals: _payloadPayrollWeekApprovals,
+        // The derived list of locked weeks the workspace read hands the page
+        // (payroll approvals ship 3): read-only, never persisted.
+        payrollWeekLocks: _payloadPayrollWeekLocks,
         ...withoutServerOwned
       } = toPersist
       toPersist = {
@@ -12418,6 +12572,26 @@ export class AppDataStore {
         ...(Array.isArray(previous?.payrollWeekApprovals)
           ? { payrollWeekApprovals: previous.payrollWeekApprovals }
           : {}),
+      }
+
+      // THE WEEK LOCK AND THE BULK SAVE (file twin of the restore in the
+      // Postgres branch): rows of an approved or paid week are what is on disk,
+      // whatever the payload carries.
+      const lockedKeysOnDisk = new Set(
+        (Array.isArray(previous?.payrollWeekApprovals) ? previous.payrollWeekApprovals : [])
+          .filter((row) => LOCKED_STATUSES.includes(row?.status))
+          .map((row) => weekKey(row.userId, row.weekStart)),
+      )
+      if (lockedKeysOnDisk.size > 0 && Array.isArray(toPersist.timeEntries)) {
+        const restored = restoreLockedWeekEntries(
+          toPersist.timeEntries,
+          Array.isArray(previous?.timeEntries) ? previous.timeEntries : [],
+          lockedKeysOnDisk,
+        )
+        if (restored.invalid.length > 0) throw new PayrollWeekError(400, INVALID_SAVE_DATE_MESSAGE)
+        toPersist = { ...toPersist, timeEntries: restored.entries }
+        const line = restoreLogLine(restored.differed)
+        if (line) console.warn(line)
       }
 
       const serialized = JSON.stringify(toPersist, null, 2)
@@ -12641,6 +12815,9 @@ export class AppDataStore {
           return { entry: existing, alreadyLogged: true }
         }
         const created = this._newTimeEntryFrom(entry)
+        // THE WEEK LOCK: the person's payroll lock, then the look, then the insert,
+        // on this very connection (a week approved for payroll takes no new time).
+        await this._payrollGuard(dbClient, pairsOf([created]))
         await this._insertTimeEntryRow(dbClient, created)
         await dbClient.query('commit')
         return { entry: created, alreadyLogged: false }
@@ -12656,6 +12833,7 @@ export class AppDataStore {
     return mutateLocalData((data) => {
       const existing = findAlreadyLoggedTimer({ entries: data.timeEntries, employeeId, sessions })
       if (existing) return { changed: false, result: { entry: existing, alreadyLogged: true } }
+      assertFileWeeksUnlocked(data, pairsOf([nextEntry]))
       data.timeEntries = [nextEntry, ...(data.timeEntries ?? [])]
       return { changed: true, result: { entry: nextEntry, alreadyLogged: false } }
     })
@@ -12667,15 +12845,18 @@ export class AppDataStore {
     await this._refuseBillingMasterWrite(entry?.clientId, 'time')
     const nextEntry = this._newTimeEntryFrom(entry)
 
+    // THE WEEK LOCK: look and insert together (one transaction under the
+    // person's lock; one queue slot on the file backend).
     if (this.pool) {
-      await this._insertTimeEntryRow(this.pool, nextEntry)
+      await this._withPayrollTx(pairsOf([nextEntry]), (client) => this._insertTimeEntryRow(client, nextEntry))
       return nextEntry
     }
 
-    const data = await readJson(localDataPath)
-    data.timeEntries = [nextEntry, ...data.timeEntries]
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return nextEntry
+    return mutateLocalData((data) => {
+      assertFileWeeksUnlocked(data, pairsOf([nextEntry]))
+      data.timeEntries = [nextEntry, ...(data.timeEntries ?? [])]
+      return { changed: true, result: nextEntry }
+    })
   }
 
   /**
@@ -12866,12 +13047,22 @@ export class AppDataStore {
       const client = await this.pool.connect()
       try {
         await client.query('begin')
+        // THE WEEK LOCK: whose day the block is on is read first (no lock) to
+        // know whom to lock; the row is re-read under its lock below.
+        const peek = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1`,
+          [entryId],
+        )
+        if (peek.rowCount) {
+          await this._lockPayrollPeople(client, [peek.rows[0].user_id])
+          await this._assertPayrollUnlocked(client, [{ userId: peek.rows[0].user_id, date: peek.rows[0].day }])
+        }
         // FOR UPDATE: a second, concurrent split of the same block blocks here
         // and then finds the row gone — a clean conflict instead of duplicates.
         const held = await client.query(
           `select id, user_id, client_id, entry_date, minutes, category, description, billable,
                   entry_method, manual_reason, is_administrative, is_adhoc, started_at, ended_at, sessions,
-                  group_client_ids, task_label, task_id
+                  group_client_ids, task_label, task_id, to_char(entry_date, 'YYYY-MM-DD') as day
            from time_entries where id = $1 for update`,
           [entryId],
         )
@@ -12900,6 +13091,12 @@ export class AppDataStore {
           taskLabel: row.task_label ?? undefined,
           taskId: row.task_id ?? null,
         }
+        // The row must still belong to the person just locked and checked.
+        if (!peek.rowCount || peek.rows[0].user_id !== holding.employeeId) {
+          throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        }
+        // THE WEEK LOCK on the row as read FOR UPDATE (its real person and day), not the peeked one.
+        await this._assertPayrollUnlocked(client, [{ userId: row.user_id, date: rowDay(row) }])
         const targetError = splitTargetError(holding)
         if (targetError) {
           await client.query('rollback')
@@ -12979,20 +13176,23 @@ export class AppDataStore {
 
     // File backend: validate FIRST, then a single mutate + persist, so a bad
     // allocation (or an already-split block) leaves the workspace untouched.
-    const data = await readJson(localDataPath)
-    const entries = Array.isArray(data.timeEntries) ? data.timeEntries : []
-    const holding = entries.find((entry) => entry.id === entryId)
-    if (!holding) {
-      throw new TimeEntrySplitError('not_found', 'That time entry no longer exists.')
-    }
-    const targetError = splitTargetError(holding)
-    if (targetError) throw targetError
-    const slices = buildSlices(
-      holding,
-      splitSourceTaskFromFile(data.checklists, holding.taskId, holding.clientId),
-    )
-    data.timeEntries = [...slices, ...entries.filter((entry) => entry.id !== entryId)]
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
+    // One queue slot: the look at the week lock and the write are one step.
+    const { holding, slices } = await mutateLocalData((data) => {
+      const entries = Array.isArray(data.timeEntries) ? data.timeEntries : []
+      const source = entries.find((entry) => entry.id === entryId)
+      if (!source) {
+        throw new TimeEntrySplitError('not_found', 'That time entry no longer exists.')
+      }
+      assertFileWeeksUnlocked(data, storedPairsOf([source]))
+      const targetError = splitTargetError(source)
+      if (targetError) throw targetError
+      const made = buildSlices(
+        source,
+        splitSourceTaskFromFile(data.checklists, source.taskId, source.clientId),
+      )
+      data.timeEntries = [...made, ...entries.filter((entry) => entry.id !== entryId)]
+      return { changed: true, result: { holding: source, slices: made } }
+    })
     await this.recordActivity(actorUserId, 'time_entry_split', auditTarget(holding, slices))
     return { created: slices, deletedId: entryId }
   }
@@ -13116,11 +13316,20 @@ export class AppDataStore {
       const client = await this.pool.connect()
       try {
         await client.query('begin')
+        // THE WEEK LOCK: every share's person and day, read first (no lock) to
+        // know whom to lock; a share in a locked week refuses the adjustment.
+        const peek = await client.query(
+          `select id, user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where group_id = $1`,
+          [sharedGroupId],
+        )
+        await this._lockPayrollPeople(client, peek.rows.map((item) => item.user_id))
+        await this._assertPayrollUnlocked(client, peek.rows.map((item) => ({ userId: item.user_id, date: item.day })))
         // FOR UPDATE over the whole group: a second adjustment (or a delete of
         // one slice) waits here and then sees the group as this one left it.
         const held = await client.query(
           `select id, user_id, client_id, entry_date, minutes, category, description, billable,
-                  entry_method, manual_reason, is_adhoc, started_at, ended_at, sessions, task_label, task_id
+                  entry_method, manual_reason, is_adhoc, started_at, ended_at, sessions, task_label, task_id,
+                  to_char(entry_date, 'YYYY-MM-DD') as day
            from time_entries where group_id = $1 order by created_at, id for update`,
           [sharedGroupId],
         )
@@ -13128,6 +13337,18 @@ export class AppDataStore {
           await client.query('rollback')
           throw new TimeEntrySplitError('not_found', 'That split no longer exists.')
         }
+        // The group must be exactly the shares just locked and checked.
+        if (
+          held.rows.length !== peek.rows.length ||
+          held.rows.some((item) => !peek.rows.some((seen) => seen.id === item.id && seen.user_id === item.user_id))
+        ) {
+          throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        }
+        // THE WEEK LOCK on every share as read FOR UPDATE (their real people and days).
+        await this._assertPayrollUnlocked(
+          client,
+          held.rows.map((item) => ({ userId: item.user_id, date: rowDay(item) })),
+        )
         const row = held.rows[0]
         const template = {
           employeeId: row.user_id,
@@ -13231,36 +13452,39 @@ export class AppDataStore {
 
     // File backend: validate FIRST, then one mutate + persist, so a rejected
     // adjustment leaves the workspace exactly as it was.
-    const data = await readJson(localDataPath)
-    const entries = Array.isArray(data.timeEntries) ? data.timeEntries : []
-    const existing = entries.filter((entry) => entry.groupId === sharedGroupId)
-    if (existing.length === 0) {
-      throw new TimeEntrySplitError('not_found', 'That split no longer exists.')
-    }
-    const previousMinutes = existing.reduce((sum, entry) => sum + Number(entry.minutes), 0)
-    const deletedIds = existing.map((entry) => entry.id)
-    const taskShare = existing.find((entry) => entry.taskId)
-    groupIsActors = existing.every((entry) => entry.employeeId === actorUserId)
-    const slices = buildSlices(
-      {
-        ...existing[0],
-        // Any share's label: the one that kept the checklist has none.
-        taskLabel: existing.find((entry) => entry.taskLabel)?.taskLabel,
-      },
-      splitSourceTaskFromFile(data.checklists, taskShare?.taskId, taskShare?.clientId),
-      sharesTaskByClient(existing),
-    )
-    data.timeEntries = [
-      ...slices,
-      ...entries.filter((entry) => entry.groupId !== sharedGroupId),
-    ]
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
+    // One queue slot: the look at the week lock (every share) and the write are one step.
+    const adjusted = await mutateLocalData((data) => {
+      const entries = Array.isArray(data.timeEntries) ? data.timeEntries : []
+      const existing = entries.filter((entry) => entry.groupId === sharedGroupId)
+      if (existing.length === 0) {
+        throw new TimeEntrySplitError('not_found', 'That split no longer exists.')
+      }
+      assertFileWeeksUnlocked(data, storedPairsOf(existing))
+      const previousMinutes = existing.reduce((sum, entry) => sum + Number(entry.minutes), 0)
+      const deletedIds = existing.map((entry) => entry.id)
+      const taskShare = existing.find((entry) => entry.taskId)
+      groupIsActors = existing.every((entry) => entry.employeeId === actorUserId)
+      const made = buildSlices(
+        {
+          ...existing[0],
+          // Any share's label: the one that kept the checklist has none.
+          taskLabel: existing.find((entry) => entry.taskLabel)?.taskLabel,
+        },
+        splitSourceTaskFromFile(data.checklists, taskShare?.taskId, taskShare?.clientId),
+        sharesTaskByClient(existing),
+      )
+      data.timeEntries = [
+        ...made,
+        ...entries.filter((entry) => entry.groupId !== sharedGroupId),
+      ]
+      return { changed: true, result: { first: existing[0], slices: made, deletedIds, previousMinutes } }
+    })
     await this.recordActivity(
       actorUserId,
       'time_entry_split_adjusted',
-      auditTarget(existing[0], slices, previousMinutes),
+      auditTarget(adjusted.first, adjusted.slices, adjusted.previousMinutes),
     )
-    return { created: slices, deletedIds, groupId: sharedGroupId }
+    return { created: adjusted.slices, deletedIds: adjusted.deletedIds, groupId: sharedGroupId }
   }
 
   /**
@@ -13363,15 +13587,63 @@ export class AppDataStore {
       }
       if (setClauses.length === 0) return this.getTimeEntry(entryId)
       setClauses.push('updated_at = now()')
-      const result = await this.pool.query(
-        `update time_entries set ${setClauses.join(', ')} where id = $1 returning id`,
-        params,
-      )
-      if (!result.rowCount) return null
+      // THE WEEK LOCK: an edit is refused when the OLD or the NEW person+day is
+      // in a locked week (resume, add time, moving a day, reassigning, a
+      // send-back: every change to an entry). Whose day it is now is read
+      // first, WITHOUT a lock, to know whom to lock; the row is then re-read
+      // under its lock and must still be where it was.
+      const client = await this.pool.connect()
+      try {
+        await client.query('begin')
+        const peek = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1`,
+          [entryId],
+        )
+        if (!peek.rowCount) {
+          await client.query('rollback')
+          return null
+        }
+        const was = { userId: peek.rows[0].user_id, date: peek.rows[0].day }
+        const hasDate = Boolean(patch) && Object.prototype.hasOwnProperty.call(patch, 'date') && patch.date !== undefined
+        if (hasDate && !isRealDate(patch.date)) throw new PayrollWeekError(400, 'Pick a valid date.')
+        const next = {
+          userId: typeof patch?.employeeId === 'string' && patch.employeeId ? patch.employeeId : was.userId,
+          date: hasDate ? patch.date : was.date,
+        }
+        await this._lockPayrollPeople(client, [was.userId, next.userId])
+        const again = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1 for update`,
+          [entryId],
+        )
+        if (!again.rowCount) {
+          await client.query('rollback')
+          return null
+        }
+        if (again.rows[0].user_id !== was.userId || again.rows[0].day !== was.date) {
+          throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        }
+        await this._assertPayrollUnlocked(client, [was, next])
+        const result = await client.query(
+          `update time_entries set ${setClauses.join(', ')} where id = $1 returning id, user_id, to_char(entry_date, 'YYYY-MM-DD') as day`,
+          params,
+        )
+        // The week lock on the row AS STORED (not as sent): whatever Postgres made of the date.
+        if (result.rowCount) {
+          if (![was.userId, next.userId].includes(result.rows[0].user_id)) await this._lockPayrollPeople(client, [result.rows[0].user_id])
+          await this._assertPayrollUnlocked(client, [{ userId: result.rows[0].user_id, date: result.rows[0].day }])
+        }
+        await client.query('commit')
+        if (!result.rowCount) return null
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      } finally {
+        client.release()
+      }
       return this.getTimeEntry(entryId)
     }
 
-    const data = await readJson(localDataPath)
+    return mutateLocalData((data) => {
     let updated = null
     data.timeEntries = (data.timeEntries ?? []).map((entry) => {
       if (entry.id !== entryId) return entry
@@ -13393,62 +13665,121 @@ export class AppDataStore {
           }
         }
       }
+      // THE WEEK LOCK (file): the old AND the new person+day (the row as it will be stored), in this queue slot.
+      if (Object.prototype.hasOwnProperty.call(patch ?? {}, 'date') && patch.date !== undefined && !isRealDate(patch.date)) {
+        throw new PayrollWeekError(400, 'Pick a valid date.')
+      }
+      assertFileWeeksUnlocked(data, [...storedPairsOf([entry]), ...(Object.prototype.hasOwnProperty.call(patch ?? {}, 'date') ? pairsOf([next]) : storedPairsOf([next]))])
       updated = next
       return next
     })
-    if (!updated) return null
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return updated
+    if (!updated) return { changed: false, result: null }
+    return { changed: true, result: updated }
+    })
   }
 
   async deleteTimeEntry(entryId) {
+    // THE WEEK LOCK: whose day it is is read first (no lock) to know whom to
+    // lock, then re-read under the row lock, then refused in a locked week.
     if (this.pool) {
-      const result = await this.pool.query(
-        `delete from time_entries where id = $1 returning id`,
-        [entryId],
-      )
-      return result.rowCount > 0
+      const client = await this.pool.connect()
+      try {
+        await client.query('begin')
+        const peek = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1`,
+          [entryId],
+        )
+        if (!peek.rowCount) {
+          await client.query('rollback')
+          return false
+        }
+        const was = { userId: peek.rows[0].user_id, date: peek.rows[0].day }
+        await this._lockPayrollPeople(client, [was.userId])
+        const again = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1 for update`,
+          [entryId],
+        )
+        if (!again.rowCount) {
+          await client.query('rollback')
+          return false
+        }
+        if (again.rows[0].user_id !== was.userId || again.rows[0].day !== was.date) {
+          throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        }
+        await this._assertPayrollUnlocked(client, [was])
+        const result = await client.query(`delete from time_entries where id = $1 returning id`, [entryId])
+        await client.query('commit')
+        return result.rowCount > 0
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      } finally {
+        client.release()
+      }
     }
 
-    const data = await readJson(localDataPath)
-    const before = (data.timeEntries ?? []).length
-    data.timeEntries = (data.timeEntries ?? []).filter((entry) => entry.id !== entryId)
-    if (data.timeEntries.length === before) return false
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return true
+    return mutateLocalData((data) => {
+      const all = data.timeEntries ?? []
+      const found = all.find((entry) => entry.id === entryId)
+      if (!found) return { changed: false, result: false }
+      assertFileWeeksUnlocked(data, storedPairsOf([found]))
+      data.timeEntries = all.filter((entry) => entry.id !== entryId)
+      return { changed: true, result: true }
+    })
   }
 
-  /** Approve a batch of time entries. Returns the count actually updated. */
+  /**
+   * Approve a batch of PENDING time entries. Returns the count actually updated.
+   *
+   * SCRIPT ONLY (one production script uses it): it must NEVER be called from a route. The
+   * app approves time by approving a WEEK (`approvePayrollWeek`). It consults the payroll
+   * week lock like every other writer of `time_entries`, so it cannot stamp an entry in
+   * an approved or paid week, and it touches only entries still pending (a sent-back
+   * entry stays sent back).
+   */
   async approveTimeEntries(entryIds, approverId) {
     const ids = Array.isArray(entryIds) ? entryIds.filter((id) => typeof id === 'string') : []
     if (ids.length === 0) return 0
     const approvedAt = nowIso()
 
     if (this.pool) {
-      const result = await this.pool.query(
-        `update time_entries
-         set approval_status = 'approved', approved_by = $2, approved_at = $3,
-             approval_note = null, updated_at = now()
-         where id = any($1::text[])`,
-        [ids, approverId, approvedAt],
+      const peek = await this.pool.query(
+        `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = any($1::text[]) and approval_status = 'pending'`,
+        [ids],
       )
-      return result.rowCount
+      if (peek.rowCount === 0) return 0
+      return this._withPayrollTx(peek.rows.map((item) => ({ userId: item.user_id, date: item.day })), async (client) => {
+        // The rows as read under the people's locks (the peek above was before them).
+        const held = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = any($1::text[]) and approval_status = 'pending' for update`,
+          [ids],
+        )
+        await this._assertPayrollUnlocked(client, held.rows.map((item) => ({ userId: item.user_id, date: item.day })))
+        const result = await client.query(
+          `update time_entries
+           set approval_status = 'approved', approved_by = $2, approved_at = $3,
+               approval_note = null, updated_at = now()
+           where id = any($1::text[]) and approval_status = 'pending'`,
+          [ids, approverId, approvedAt],
+        )
+        return result.rowCount
+      })
     }
 
-    const data = await readJson(localDataPath)
-    let count = 0
-    const idSet = new Set(ids)
-    data.timeEntries = (data.timeEntries ?? []).map((entry) => {
-      if (!idSet.has(entry.id)) return entry
-      count += 1
-      const next = { ...entry, approvalStatus: 'approved', approvedBy: approverId, approvedAt }
-      delete next.approvalNote
-      return next
+    return mutateLocalData((data) => {
+      const idSet = new Set(ids)
+      const targets = (data.timeEntries ?? []).filter((entry) => idSet.has(entry.id) && (entry.approvalStatus ?? 'pending') === 'pending')
+      assertFileWeeksUnlocked(data, storedPairsOf(targets))
+      if (targets.length === 0) return { changed: false, result: 0 }
+      const targetSet = new Set(targets)
+      data.timeEntries = data.timeEntries.map((entry) => {
+        if (!targetSet.has(entry)) return entry
+        const next = { ...entry, approvalStatus: 'approved', approvedBy: approverId, approvedAt }
+        delete next.approvalNote
+        return next
+      })
+      return { changed: true, result: targets.length }
     })
-    if (count > 0) {
-      await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    }
-    return count
   }
 
   /** Create a timesheet lock and auto-approve that user's pending entries. */
@@ -13624,273 +13955,7 @@ export class AppDataStore {
     return resulting
   }
 
-  /**
-   * Owner approves a pending weekly submission. Atomically:
-   *  - flips the submission row to status='approved' with reviewer fields
-   *  - flips every still-pending time entry in that user's Sun-Sat week
-   *    to approval_status='approved' so the per-entry approval queue
-   *    drains in step with the weekly sign-off.
-   * Returns the updated submission, or null when the id doesn't match.
-   */
-  async approveWeeklySubmission(submissionId, ownerId) {
-    if (!submissionId || !ownerId) return null
-    const reviewedAt = nowIso()
-
-    if (this.pool) {
-      const client = await this.pool.connect()
-      try {
-        await client.query('begin')
-        const target = await client.query(
-          `select id, user_id, week_start
-           from weekly_submissions
-           where id = $1 and status = 'pending'
-           for update`,
-          [submissionId],
-        )
-        if (!target.rowCount) {
-          await client.query('rollback')
-          return null
-        }
-        const { user_id: userId, week_start: weekStart } = target.rows[0]
-
-        await client.query(
-          `update time_entries
-             set approval_status = 'approved',
-                 approved_by = $1,
-                 approved_at = $2,
-                 updated_at = now()
-             where user_id = $3
-               and approval_status = 'pending'
-               and entry_date >= $4
-               and entry_date < ($4::date + interval '7 days')`,
-          [ownerId, reviewedAt, userId, weekStart],
-        )
-
-        const updated = await client.query(
-          `update weekly_submissions
-             set status = 'approved',
-                 reviewed_by = $1,
-                 reviewed_at = $2,
-                 review_note = null
-             where id = $3
-             returning id, user_id, week_start, submitted_at, status, reviewed_by, reviewed_at, review_note`,
-          [ownerId, reviewedAt, submissionId],
-        )
-        await client.query('commit')
-        const row = updated.rows[0]
-        if (!row) return null
-        return {
-          id: row.id,
-          userId: row.user_id,
-          weekStart: row.week_start.toISOString().slice(0, 10),
-          submittedAt: row.submitted_at ? row.submitted_at.toISOString() : reviewedAt,
-          status: row.status,
-          reviewedBy: row.reviewed_by,
-          reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : reviewedAt,
-        }
-      } catch (error) {
-        await client.query('rollback')
-        throw error
-      } finally {
-        client.release()
-      }
-    }
-
-    const data = await readJson(localDataPath)
-    const submissions = Array.isArray(data.weeklySubmissions) ? data.weeklySubmissions : []
-    const target = submissions.find((s) => s.id === submissionId && s.status === 'pending')
-    if (!target) return null
-    const userId = target.userId
-    const weekStart = target.weekStart
-    const weekEndDate = new Date(`${weekStart}T12:00:00`)
-    weekEndDate.setDate(weekEndDate.getDate() + 7)
-    const weekEnd = weekEndDate.toISOString().slice(0, 10)
-
-    data.timeEntries = (data.timeEntries ?? []).map((entry) => {
-      if (
-        entry.employeeId === userId &&
-        entry.approvalStatus === 'pending' &&
-        typeof entry.date === 'string' &&
-        entry.date >= weekStart &&
-        entry.date < weekEnd
-      ) {
-        return {
-          ...entry,
-          approvalStatus: 'approved',
-          approvedBy: ownerId,
-          approvedAt: reviewedAt,
-        }
-      }
-      return entry
-    })
-
-    target.status = 'approved'
-    target.reviewedBy = ownerId
-    target.reviewedAt = reviewedAt
-    delete target.reviewNote
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return target
-  }
-
-  /**
-   * Owner rejects a pending weekly submission with a note. The submission
-   * row keeps a history record (status='rejected' with the note); the
-   * bookkeeper can edit their entries again and call `submitWeeklyTimesheet`
-   * to upgrade the row back to 'pending' for another review pass.
-   * Returns the updated submission, or null when the id doesn't match.
-   */
-  async rejectWeeklySubmission(submissionId, ownerId, note) {
-    if (!submissionId || !ownerId) return null
-    const reviewedAt = nowIso()
-    const trimmedNote = typeof note === 'string' ? note.trim() : ''
-
-    if (this.pool) {
-      const result = await this.pool.query(
-        `update weekly_submissions
-           set status = 'rejected',
-               reviewed_by = $1,
-               reviewed_at = $2,
-               review_note = $3
-           where id = $4 and status = 'pending'
-           returning id, user_id, week_start, submitted_at, status, reviewed_by, reviewed_at, review_note`,
-        [ownerId, reviewedAt, trimmedNote || null, submissionId],
-      )
-      const row = result.rows[0]
-      if (!row) return null
-      return {
-        id: row.id,
-        userId: row.user_id,
-        weekStart: row.week_start.toISOString().slice(0, 10),
-        submittedAt: row.submitted_at ? row.submitted_at.toISOString() : reviewedAt,
-        status: row.status,
-        reviewedBy: row.reviewed_by,
-        reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : reviewedAt,
-        ...(row.review_note ? { reviewNote: row.review_note } : {}),
-      }
-    }
-
-    const data = await readJson(localDataPath)
-    const submissions = Array.isArray(data.weeklySubmissions) ? data.weeklySubmissions : []
-    const target = submissions.find((s) => s.id === submissionId && s.status === 'pending')
-    if (!target) return null
-    target.status = 'rejected'
-    target.reviewedBy = ownerId
-    target.reviewedAt = reviewedAt
-    if (trimmedNote) {
-      target.reviewNote = trimmedNote
-    } else {
-      delete target.reviewNote
-    }
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return target
-  }
-
-  /**
-   * Owner REOPENS an APPROVED weekly submission — the reverse of approve. The
-   * submission goes back to 'pending' (re-entering the owner's review queue) and
-   * that week's approved time entries are un-sealed back to 'pending', so they
-   * can be edited (once the month is unlocked) and re-reviewed. Only acts on an
-   * 'approved' submission; returns the updated row, or null when the id doesn't
-   * match an approved one.
-   */
-  async reopenWeeklySubmission(submissionId) {
-    if (!submissionId) return null
-    const reopenedAt = nowIso()
-
-    if (this.pool) {
-      const client = await this.pool.connect()
-      try {
-        await client.query('begin')
-        const target = await client.query(
-          `select id, user_id, week_start
-             from weekly_submissions
-             where id = $1 and status = 'approved'
-             for update`,
-          [submissionId],
-        )
-        if (!target.rowCount) {
-          await client.query('rollback')
-          return null
-        }
-        const { user_id: userId, week_start: weekStart } = target.rows[0]
-
-        await client.query(
-          `update time_entries
-             set approval_status = 'pending',
-                 approved_by = null,
-                 approved_at = null,
-                 updated_at = now()
-             where user_id = $1
-               and approval_status = 'approved'
-               and entry_date >= $2
-               and entry_date < ($2::date + interval '7 days')`,
-          [userId, weekStart],
-        )
-
-        const updated = await client.query(
-          `update weekly_submissions
-             set status = 'pending',
-                 reviewed_by = null,
-                 reviewed_at = null,
-                 review_note = null
-             where id = $1
-             returning id, user_id, week_start, submitted_at, status, reviewed_by, reviewed_at, review_note`,
-          [submissionId],
-        )
-        await client.query('commit')
-        const row = updated.rows[0]
-        if (!row) return null
-        return {
-          id: row.id,
-          userId: row.user_id,
-          weekStart: row.week_start.toISOString().slice(0, 10),
-          submittedAt: row.submitted_at ? row.submitted_at.toISOString() : reopenedAt,
-          status: row.status,
-          reviewedBy: row.reviewed_by,
-          reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : null,
-        }
-      } catch (error) {
-        await client.query('rollback')
-        throw error
-      } finally {
-        client.release()
-      }
-    }
-
-    const data = await readJson(localDataPath)
-    const submissions = Array.isArray(data.weeklySubmissions) ? data.weeklySubmissions : []
-    const target = submissions.find((s) => s.id === submissionId && s.status === 'approved')
-    if (!target) return null
-    const userId = target.userId
-    const weekStart = target.weekStart
-    const weekEndDate = new Date(`${weekStart}T12:00:00`)
-    weekEndDate.setDate(weekEndDate.getDate() + 7)
-    const weekEnd = weekEndDate.toISOString().slice(0, 10)
-
-    data.timeEntries = (data.timeEntries ?? []).map((entry) => {
-      if (
-        entry.employeeId === userId &&
-        entry.approvalStatus === 'approved' &&
-        typeof entry.date === 'string' &&
-        entry.date >= weekStart &&
-        entry.date < weekEnd
-      ) {
-        const next = { ...entry, approvalStatus: 'pending' }
-        delete next.approvedBy
-        delete next.approvedAt
-        return next
-      }
-      return entry
-    })
-
-    target.status = 'pending'
-    delete target.reviewedBy
-    delete target.reviewedAt
-    delete target.reviewNote
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return target
-  }
-
+  // (The old weekly approve / reject / reopen store methods are gone: Approve week on Payroll review replaces them.)
   /**
    * Create a new reimbursement on a client. Validates the inputs (positive
    * amount, non-empty description, ISO date) and returns the persisted
@@ -35762,6 +35827,19 @@ export class AppDataStore {
       const client = await this.pool.connect()
       try {
         await client.query('begin')
+        // THE WEEK LOCK. A tick or a send-back mark changes no time, but it is
+        // part of the record of what was approved, so it is REFUSED on an
+        // approved or paid week (the screen offers none there). Whose week it
+        // is is read first (no lock) to take the person's payroll lock before
+        // any row lock.
+        const peek = await client.query(
+          `select user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1`,
+          [entryId],
+        )
+        if (peek.rowCount) {
+          await this._lockPayrollPeople(client, [peek.rows[0].user_id])
+          await this._assertPayrollUnlocked(client, [{ userId: peek.rows[0].user_id, date: peek.rows[0].day }])
+        }
         // The entry row is locked so an edit cannot land between the
         // signature check and the mark.
         const held = await client.query(
@@ -35770,6 +35848,9 @@ export class AppDataStore {
         )
         if (!held.rowCount) throw new PayrollWeekError(409, PAYROLL_ENTRY_GONE_MESSAGE)
         const entry = mapStoredTimeEntryJson(held.rows[0].stored)
+        if (!peek.rowCount || peek.rows[0].user_id !== entry.employeeId) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        // THE WEEK LOCK on the row as read FOR UPDATE.
+        await this._assertPayrollUnlocked(client, pairsOf([entry]))
         if (clean && entrySignature(entry) !== expectedSignature) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
         // What the entry looked like, from the row just checked, so an un-tick can say what changed.
         if (clean) clean.fields = signatureFields(entry)
@@ -35806,9 +35887,10 @@ export class AppDataStore {
       const data = existsSync(localDataPath) ? JSON.parse(await readFile(localDataPath, 'utf8')) : {}
       const entry = (data.timeEntries ?? []).find((item) => item?.id === entryId)
       if (!entry) throw new PayrollWeekError(409, PAYROLL_ENTRY_GONE_MESSAGE)
+      assertFileWeeksUnlocked(data, storedPairsOf([entry]))
       if (clean && entrySignature(entry) !== expectedSignature) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
       if (clean) clean.fields = signatureFields(entry)
-      const weekStart = sundayOf(entry.date)
+      const weekStart = sundayOf(String(entry.date).slice(0, 10))
       const rows = Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : []
       let row = rows.find((item) => item?.userId === entry.employeeId && item?.weekStart === weekStart)
       if (!row) {
@@ -35851,6 +35933,20 @@ export class AppDataStore {
         const clicked = await client.query(`select group_id from time_entries where id = $1`, [entryId])
         if (!clicked.rowCount) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
         const groupId = clicked.rows[0].group_id
+        // THE WEEK LOCK: Undo ends at approval, and so does Deny. Every part's
+        // person and day is read first (no lock) to take the payroll locks
+        // before any row lock; the parts are re-read under their row locks below.
+        const peek = groupId
+          ? await client.query(
+              `select id, user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where group_id = $1`,
+              [groupId],
+            )
+          : await client.query(
+              `select id, user_id, to_char(entry_date, 'YYYY-MM-DD') as day from time_entries where id = $1`,
+              [entryId],
+            )
+        await this._lockPayrollPeople(client, peek.rows.map((item) => item.user_id))
+        await this._assertPayrollUnlocked(client, peek.rows.map((item) => ({ userId: item.user_id, date: item.day })))
         const held = groupId
           ? await client.query(
               `select to_jsonb(t) as stored from time_entries t where group_id = $1 order by id for update`,
@@ -35860,7 +35956,12 @@ export class AppDataStore {
         const stored = held.rows.map((row) => row.stored)
         const entries = stored.map(mapStoredTimeEntryJson)
         if (!entries.some((entry) => entry.id === entryId)) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        if (entries.some((entry) => !peek.rows.some((seen) => seen.id === entry.id && seen.user_id === entry.employeeId))) {
+          throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
+        }
         checkDenyTargets(entries, signatures ?? {})
+        // THE WEEK LOCK on the rows as read FOR UPDATE.
+        await this._assertPayrollUnlocked(client, pairsOf(entries))
         const clickedEntry = entries.find((entry) => entry.id === entryId)
         const weekStart = sundayOf(clickedEntry.date)
         const userId = clickedEntry.employeeId
@@ -35901,8 +36002,9 @@ export class AppDataStore {
       const target = all.find((item) => item?.id === entryId)
       if (!target) throw new PayrollWeekError(409, ENTRY_CHANGED_MESSAGE)
       const entries = target.groupId ? all.filter((item) => item?.groupId === target.groupId) : [target]
+      assertFileWeeksUnlocked(data, storedPairsOf(entries))
       checkDenyTargets(entries, signatures ?? {})
-      const weekStart = sundayOf(target.date)
+      const weekStart = sundayOf(String(target.date).slice(0, 10))
       const userId = target.employeeId
       // The copy is the stored object itself, cloned: every field as stored.
       const rowsNow = Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : []
@@ -35979,6 +36081,7 @@ export class AppDataStore {
       const client = await this.pool.connect()
       try {
         await client.query('begin')
+        await this._lockPayrollPeople(client, [userId])
         const held = await client.query(
           `select ${PAYROLL_WEEK_SELECT}
              from payroll_week_approvals
@@ -35991,9 +36094,23 @@ export class AppDataStore {
         const denial = row.deniedEntries.find((item) => item.id === denialId)
         if (!denial) throw new PayrollWeekError(404, PAYROLL_DENIAL_GONE_MESSAGE)
         const stored = denial.entries
-        if (stored.length === 0 || stored.some((entry) => typeof entry?.id !== 'string' || !entry.id)) {
+        // A copy that cannot be read (no id, no person, no real day) is the "tell Alex" sentence, said BEFORE the lock look.
+        if (
+          stored.length === 0 ||
+          stored.some(
+            (entry) =>
+              typeof entry?.id !== 'string' || !entry.id || !entry.user_id || !isRealDate(String(entry.entry_date ?? '').slice(0, 10)),
+          )
+        ) {
           throw new PayrollWeekError(409, PAYROLL_UNDO_COPY_BROKEN_MESSAGE)
         }
+        // THE WEEK LOCK: Undo ends at approval (an approved or paid week takes no time back).
+        if (LOCKED_STATUSES.includes(row.status)) throw new PayrollWeekLockedError(lockInfoOfRow(row))
+        // ...and so does a part of a block that would come back into another locked week.
+        await this._assertPayrollUnlocked(
+          client,
+          stored.map((entry) => ({ userId: entry.user_id, date: String(entry.entry_date ?? '').slice(0, 10) })),
+        )
         const ids = stored.map((entry) => entry.id)
         const taken = await client.query(`select id from time_entries where id = any($1::text[])`, [ids])
         if (taken.rowCount) throw new PayrollWeekError(409, PAYROLL_UNDO_ID_TAKEN_MESSAGE)
@@ -36073,9 +36190,19 @@ export class AppDataStore {
       const list = Array.isArray(row?.deniedEntries) ? row.deniedEntries : []
       const denial = list.find((item) => item?.id === denialId)
       if (!row || !denial || !Array.isArray(denial.entries)) throw new PayrollWeekError(404, PAYROLL_DENIAL_GONE_MESSAGE)
-      if (denial.entries.length === 0 || denial.entries.some((entry) => typeof entry?.id !== 'string' || !entry.id)) {
+      // A copy that cannot be read (no id, no person, no real day) is the "tell Alex" sentence, said BEFORE the lock look.
+      if (
+        denial.entries.length === 0 ||
+        denial.entries.some(
+          (entry) =>
+            typeof entry?.id !== 'string' || !entry.id || !entry.employeeId || !isRealDate(String(entry.date ?? '').slice(0, 10)),
+        )
+      ) {
         throw new PayrollWeekError(409, PAYROLL_UNDO_COPY_BROKEN_MESSAGE)
       }
+      // THE WEEK LOCK: Undo ends at approval, and a part of a block cannot come back into another locked week.
+      if (LOCKED_STATUSES.includes(row.status)) throw new PayrollWeekLockedError(lockInfoOfRow(mapPayrollWeekRow(row)))
+      assertFileWeeksUnlocked(data, storedPairsOf(denial.entries))
       const all = Array.isArray(data.timeEntries) ? data.timeEntries : []
       const present = new Set(all.map((item) => item?.id))
       if (denial.entries.some((entry) => present.has(entry.id))) throw new PayrollWeekError(409, PAYROLL_UNDO_ID_TAKEN_MESSAGE)
@@ -36093,6 +36220,523 @@ export class AppDataStore {
       await fsWriteFile(localDataPath, JSON.stringify(data, null, 2))
       return { row: mapPayrollWeekRow(row), denial, restored: denial.entries }
     })
+  }
+
+  // ---- Payroll review, ship 3 (featreq-2f5e9874): Approve week, the lock ----
+  //
+  // HOW APPROVE, REOPEN, MARK PAID AND EVERY TIME WRITE FOR ONE PERSON ARE KEPT
+  // FROM INTERLEAVING:
+  //  - Postgres: every writer of `time_entries` runs in ONE transaction on ONE
+  //    connection that takes a transaction-scoped advisory lock keyed by the
+  //    PERSON (`pg_advisory_xact_lock(hashtext('payroll_person:<id>'))`, taken
+  //    BEFORE any row lock, people in sorted order), then reads the lock
+  //    (`payroll_week_approvals`), then writes. A write that read "not locked"
+  //    therefore cannot land after the approve committed, and an approve cannot
+  //    commit between a writer's look and its write. `set local lock_timeout`
+  //    is 5 s for the advisory lock only (a burst of writes must never tie up
+  //    every connection) and is reset afterwards; nothing here asks the pool
+  //    for a second connection while one is held. The lock lives in the
+  //    database, so it also holds across the two servers that answer during a
+  //    deploy hand-over (from the deploy after the one that introduced it: the
+  //    server it replaced takes no lock, and the entry signatures stored at
+  //    approval catch whatever that server lets through as "Changed after
+  //    approval").
+  //  - file: every writer is ONE slot of the data file's operation queue
+  //    (`mutateLocalData`), look and write together.
+  //  - the bulk save locks the tables EXCLUSIVE first and restores locked
+  //    weeks from what is stored (see `write()`).
+
+  /** Takes the per-person advisory locks (sorted, so two writers never take them in opposite orders). Call right after BEGIN, before any row lock. */
+  async _lockPayrollPeople(client, userIds) {
+    const ids = [...new Set((Array.isArray(userIds) ? userIds : []).filter(Boolean))].sort()
+    if (ids.length === 0) return
+    // Save the timeout the transaction already has (createTimerEntryOnce sets its own 5 s), take ours,
+    // then put the saved one back: never reset to "no limit".
+    const before = (await client.query('show lock_timeout')).rows[0]?.lock_timeout ?? '0'
+    await client.query(`set local lock_timeout = '5s'`)
+    try {
+      for (const id of ids) {
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [`payroll_person:${id}`])
+      }
+    } catch (error) {
+      if (error?.code === '55P03') throw new PayrollWeekError(503, PAYROLL_BUSY_MESSAGE)
+      throw error
+    }
+    await client.query("select set_config('lock_timeout', $1, true)", [before])
+  }
+
+  /** The locked weeks among these `{ userId, date }` pairs, as lock infos (a connection inside a transaction, or the pool). */
+  async _lockedWeeksPg(queryable, pairs) {
+    const wanted = payrollWeekPairs(pairs)
+    if (wanted.length === 0) return []
+    const result = await queryable.query(
+      `select ${PAYROLL_WEEK_SELECT}
+         from payroll_week_approvals
+        where status = any($3::text[])
+          and (user_id, week_start) in (select * from unnest($1::text[], $2::date[]))`,
+      [wanted.map((pair) => pair.userId), wanted.map((pair) => pair.weekStart), LOCKED_STATUSES],
+    )
+    return result.rows.map(mapPayrollWeekRow).map(lockInfoOfRow)
+  }
+
+  /** Throws `PayrollWeekLockedError` when a pair falls in a locked week. The caller holds the people's advisory locks. */
+  async _assertPayrollUnlocked(client, pairs) {
+    const [first] = await this._lockedWeeksPg(client, pairs)
+    if (first) throw new PayrollWeekLockedError(first)
+  }
+
+  /** Lock the people, then refuse a locked week: the first two steps of every Postgres writer. */
+  async _payrollGuard(client, pairs) {
+    await this._lockPayrollPeople(client, pairs.map((pair) => pair.userId))
+    await this._assertPayrollUnlocked(client, pairs)
+  }
+
+  /** BEGIN, `_payrollGuard`, the work, COMMIT, on one connection. */
+  async _withPayrollTx(pairs, work) {
+    const client = await this.pool.connect()
+    try {
+      await client.query('begin')
+      await this._payrollGuard(client, pairs)
+      const result = await work(client)
+      await client.query('commit')
+      return result
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  /**
+   * Which of these dates fall in a week of that person that is approved or
+   * paid, with who approved it and when (for the message). Read only.
+   *
+   * @returns {Promise<Array<{ userId: string, weekStart: string, status: string, approvedBy: string | null, approvedByName: string, approvedAt: string | null, paidAt: string | null }>>}
+   */
+  async lockedPayrollWeeks(userId, dates) {
+    const pairs = (Array.isArray(dates) ? dates : []).map((date) => ({ userId, date }))
+    if (this.pool) return this._lockedWeeksPg(this.pool, pairs)
+    const data = await readJson(localDataPath)
+    return fileLockedWeeks(data, pairs)
+  }
+
+  /**
+   * Every locked week (approved or paid), optionally only for some people:
+   * what the person's own pages read to say "Approved for payroll". Facts for
+   * the message only; never the marks or the denied copies.
+   */
+  async listPayrollLocks({ userIds } = {}) {
+    const only = Array.isArray(userIds) ? userIds : null
+    if (this.pool) {
+      const result = await this.pool.query(
+        `select ${PAYROLL_WEEK_SELECT}
+           from payroll_week_approvals
+          where status = any($1::text[])
+            and ($2::text[] is null or user_id = any($2::text[]))
+          order by week_start, user_id`,
+        [LOCKED_STATUSES, only],
+      )
+      return result.rows.map(mapPayrollWeekRow).map(lockInfoOfRow)
+    }
+    const data = await readJson(localDataPath)
+    return (Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : [])
+      .filter((row) => LOCKED_STATUSES.includes(row?.status) && (!only || only.includes(row?.userId)))
+      .map((row) => lockInfoOfRow(mapPayrollWeekRow(row)))
+      .sort((a, b) => a.weekStart.localeCompare(b.weekStart) || a.userId.localeCompare(b.userId))
+  }
+
+  /** A person's name, active or not (a former team member's week still has to be approved and paid); null for an id with no user row. */
+  async getPayrollPersonName(userId) {
+    if (!userId) return null
+    if (this.pool) {
+      const result = await this.pool.query(`select name from users where id = $1`, [userId])
+      return result.rows.length ? result.rows[0].name ?? '' : null
+    }
+    const data = await readJson(localDataPath)
+    const person = [...(data.employees ?? []), ...(data.inactiveEmployees ?? [])].find((item) => item?.id === userId)
+    return person ? person.name ?? '' : null
+  }
+
+  /**
+   * Every week of these people that is locked (approved, paid) OR was reopened
+   * after an approval: what the pages read, and what the weekly gate uses so a
+   * week she has EVER approved never blocks the person from logging later weeks.
+   */
+  async listPayrollWeekStates({ userIds } = {}) {
+    const only = Array.isArray(userIds) ? userIds : null
+    if (this.pool) {
+      const result = await this.pool.query(
+        `select ${PAYROLL_WEEK_SELECT}
+           from payroll_week_approvals
+          where (status = any($1::text[]) or (status = 'open' and history @> '[{"action":"approved"}]'::jsonb))
+            and ($2::text[] is null or user_id = any($2::text[]))
+          order by week_start, user_id`,
+        [LOCKED_STATUSES, only],
+      )
+      return result.rows.map(mapPayrollWeekRow).map(weekStateOfRow).filter(Boolean)
+    }
+    const data = await readJson(localDataPath)
+    return (Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : [])
+      .filter((row) => !only || only.includes(row?.userId))
+      .map((row) => weekStateOfRow(mapPayrollWeekRow(row)))
+      .filter(Boolean)
+      .sort((a, b) => a.weekStart.localeCompare(b.weekStart) || a.userId.localeCompare(b.userId))
+  }
+
+  /** One person's week rows for these week starts (both backends, no lock). */
+  async getPayrollWeekRows(userId, weekStarts) {
+    if (this.pool) {
+      const result = await this.pool.query(
+        `select ${PAYROLL_WEEK_SELECT} from payroll_week_approvals where user_id = $1 and week_start = any($2::date[])`,
+        [userId, weekStarts],
+      )
+      return result.rows.map(mapPayrollWeekRow)
+    }
+    const data = await readJson(localDataPath)
+    return (Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : [])
+      .filter((row) => row?.userId === userId && weekStarts.includes(row?.weekStart))
+      .map(mapPayrollWeekRow)
+  }
+
+  /**
+   * APPROVE WEEK. In ONE transaction / queue slot, under the person's lock:
+   * re-read the person's entries dated in the week, REFUSE (409) when the
+   * entries or any signature differ from what the page sent, or when anything
+   * still holds the week (`approveWeekHolds`, the page's own rule); then flip
+   * the person's still-pending entries in the week to approved (the same
+   * statement shape as `approveWeeklySubmission`), mark their weekly
+   * submission approved if there is one, and store the signatures, the totals,
+   * the status and the history on the week row.
+   *
+   * `weekly_submissions` is part of the bulk save and the staleness
+   * fingerprint: a stale owner tab takes one 409 and reloads. A tab that
+   * somehow saved a stale submission copy anyway only makes the old status
+   * read "pending" again; the week stays locked, because the lock lives in
+   * `payroll_week_approvals`, which no bulk save touches.
+   *
+   * @returns {Promise<{ row: object, stampedIds: string[], hours: number, entries: object[] }>}
+   */
+  async approvePayrollWeek({ userId, weekStart, signatures, totals, by, byName = '', personName = '', at = nowIso() } = {}) {
+    const record = (hours) => ({
+      action: 'approved',
+      by,
+      byName,
+      at,
+      totals: { hours, costCents: totals.costCents, billableCents: totals.billableCents, entries: totals.entries },
+    })
+    const storedTotals = (hours) => ({
+      hours,
+      costCents: totals.costCents,
+      billableCents: totals.billableCents,
+      entries: totals.entries,
+      costAndBillableAsShown: true,
+    })
+    if (this.pool) {
+      const client = await this.pool.connect()
+      try {
+        await client.query('begin')
+        await this._lockPayrollPeople(client, [userId])
+        // Same table order as the bulk save's lock list (weekly_submissions before
+        // time_entries), so the two can never wait on each other in a circle.
+        await client.query(
+          `select id from weekly_submissions where user_id = $1 and week_start = $2::date for update`,
+          [userId, weekStart],
+        )
+        const entryRows = await client.query(
+          `select to_jsonb(t) as stored from time_entries t
+            where user_id = $1 and entry_date >= $2::date and entry_date < ($2::date + 7)
+            order by id for update`,
+          [userId, weekStart],
+        )
+        const entries = entryRows.rows.map((item) => mapStoredTimeEntryJson(item.stored))
+        const neighborRows = await client.query(
+          `select to_jsonb(t) as stored from time_entries t
+            where user_id = $1 and (entry_date = $2::date - 1 or entry_date = $2::date + 7)`,
+          [userId, weekStart],
+        )
+        const groupIds = [...new Set(entries.map((entry) => entry.groupId).filter(Boolean))]
+        const blockRows = groupIds.length
+          ? await client.query(`select to_jsonb(t) as stored from time_entries t where group_id = any($1::text[])`, [groupIds])
+          : { rows: [] }
+        const held = await client.query(
+          `select ${PAYROLL_WEEK_SELECT} from payroll_week_approvals where user_id = $1 and week_start = $2::date for update`,
+          [userId, weekStart],
+        )
+        const row = held.rows[0] ? mapPayrollWeekRow(held.rows[0]) : null
+        if (row && LOCKED_STATUSES.includes(row.status)) throw new PayrollWeekError(409, PAYROLL_ALREADY_APPROVED_MESSAGE)
+        const { hours } = evaluateApproval({
+          entries,
+          neighbors: neighborRows.rows.map((item) => mapStoredTimeEntryJson(item.stored)),
+          blockEntries: blockRows.rows.map((item) => mapStoredTimeEntryJson(item.stored)),
+          row,
+          signatures,
+          totals,
+          personName,
+        })
+        const flipped = await client.query(
+          `update time_entries
+             set approval_status = 'approved',
+                 approved_by = $1,
+                 approved_at = $2,
+                 updated_at = now()
+           where user_id = $3
+             and approval_status = 'pending'
+             and entry_date >= $4::date
+             and entry_date < ($4::date + interval '7 days')
+          returning id`,
+          [by, at, userId, weekStart],
+        )
+        await client.query(
+          `update weekly_submissions
+             set status = 'approved', reviewed_by = $1, reviewed_at = $2, review_note = null
+           where user_id = $3 and week_start = $4::date and status <> 'approved'`,
+          [by, at, userId, weekStart],
+        )
+        const saved = await client.query(
+          `insert into payroll_week_approvals (id, user_id, week_start, status, approved_by, approved_at, totals, entry_signatures, history, updated_at)
+           values ($1, $2, $3::date, 'approved', $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, now())
+           on conflict (user_id, week_start) do update
+             set status = 'approved',
+                 approved_by = excluded.approved_by,
+                 approved_at = excluded.approved_at,
+                 totals = excluded.totals,
+                 entry_signatures = excluded.entry_signatures,
+                 history = payroll_week_approvals.history || excluded.history,
+                 updated_at = now()
+           returning ${PAYROLL_WEEK_SELECT}`,
+          [
+            `pwa-${randomUUID().slice(0, 12)}`,
+            userId,
+            weekStart,
+            by,
+            at,
+            JSON.stringify(storedTotals(hours)),
+            JSON.stringify(Object.fromEntries(entries.map((entry) => [entry.id, entrySignature(entry)]))),
+            JSON.stringify([record(hours)]),
+          ],
+        )
+        await client.query('commit')
+        return { row: mapPayrollWeekRow(saved.rows[0]), stampedIds: flipped.rows.map((item) => item.id), hours, entries }
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        if (error?.code === '40P01') throw new PayrollWeekError(409, WEEK_CHANGED_MESSAGE)
+        throw error
+      } finally {
+        client.release()
+      }
+    }
+    return mutateLocalData((data) => {
+      const all = Array.isArray(data.timeEntries) ? data.timeEntries : []
+      const weekEnd = addDaysIso(weekStart, 6)
+      const dayOf = (entry) => (typeof entry?.date === 'string' ? entry.date.slice(0, 10) : '')
+      const mine = all.filter((entry) => entry?.employeeId === userId)
+      const entries = mine.filter((entry) => dayOf(entry) >= weekStart && dayOf(entry) <= weekEnd)
+      const neighbors = mine.filter((entry) => dayOf(entry) === addDaysIso(weekStart, -1) || dayOf(entry) === addDaysIso(weekStart, 7))
+      const groupIds = new Set(entries.map((entry) => entry.groupId).filter(Boolean))
+      const blockEntries = all.filter((entry) => entry?.groupId && groupIds.has(entry.groupId))
+      const rows = Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : []
+      let weekRow = rows.find((item) => item?.userId === userId && item?.weekStart === weekStart)
+      const row = weekRow ? mapPayrollWeekRow(weekRow) : null
+      if (row && LOCKED_STATUSES.includes(row.status)) throw new PayrollWeekError(409, PAYROLL_ALREADY_APPROVED_MESSAGE)
+      const { hours } = evaluateApproval({ entries, neighbors, blockEntries, row, signatures, totals, personName })
+      const stampedIds = []
+      const ids = new Set(entries.map((entry) => entry.id))
+      data.timeEntries = all.map((entry) => {
+        if (!ids.has(entry?.id) || entry.approvalStatus !== 'pending') return entry
+        stampedIds.push(entry.id)
+        return { ...entry, approvalStatus: 'approved', approvedBy: by, approvedAt: at }
+      })
+      for (const submission of Array.isArray(data.weeklySubmissions) ? data.weeklySubmissions : []) {
+        if (submission?.userId === userId && submission?.weekStart === weekStart && submission.status !== 'approved') {
+          submission.status = 'approved'
+          submission.reviewedBy = by
+          submission.reviewedAt = at
+          delete submission.reviewNote
+        }
+      }
+      if (!weekRow) {
+        weekRow = newFilePayrollWeekRow(userId, weekStart)
+        rows.push(weekRow)
+      }
+      weekRow.status = 'approved'
+      weekRow.approvedBy = by
+      weekRow.approvedAt = at
+      weekRow.totals = storedTotals(hours)
+      weekRow.entrySignatures = Object.fromEntries(entries.map((entry) => [entry.id, entrySignature(entry)]))
+      weekRow.history = [...(Array.isArray(weekRow.history) ? weekRow.history : []), record(hours)]
+      weekRow.updatedAt = nowIso()
+      data.payrollWeekApprovals = rows
+      return {
+        changed: true,
+        result: { row: mapPayrollWeekRow(weekRow), stampedIds, hours, entries },
+      }
+    })
+  }
+
+  /**
+   * REOPEN an approved week (a reason is required, checked by the route). The
+   * row goes back to 'open'; the history keeps the approval and gains the
+   * reopen; `entry_signatures` and `totals` stay as the record of what was
+   * approved. Refused on a week that is not approved, and on a PAID week.
+   */
+  async reopenPayrollWeek({ userId, weekStart, reason, by, byName = '', at = nowIso() } = {}) {
+    const record = { action: 'reopened', by, byName, at, reason }
+    const refuse = (row) => {
+      if (!row || row.status === 'open') throw new PayrollWeekError(409, REOPEN_NOT_APPROVED_MESSAGE)
+      if (row.status === 'paid') throw new PayrollWeekError(409, reopenPaidMessage(lockInfoOfRow(row)))
+    }
+    if (this.pool) {
+      const client = await this.pool.connect()
+      try {
+        await client.query('begin')
+        await this._lockPayrollPeople(client, [userId])
+        const held = await client.query(
+          `select ${PAYROLL_WEEK_SELECT} from payroll_week_approvals where user_id = $1 and week_start = $2::date for update`,
+          [userId, weekStart],
+        )
+        refuse(held.rows[0] ? mapPayrollWeekRow(held.rows[0]) : null)
+        const saved = await client.query(
+          `update payroll_week_approvals
+              set status = 'open',
+                  approved_by = null,
+                  approved_at = null,
+                  history = history || $3::jsonb,
+                  updated_at = now()
+            where user_id = $1 and week_start = $2::date
+           returning ${PAYROLL_WEEK_SELECT}`,
+          [userId, weekStart, JSON.stringify([record])],
+        )
+        await client.query('commit')
+        return { row: mapPayrollWeekRow(saved.rows[0]) }
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      } finally {
+        client.release()
+      }
+    }
+    return mutateLocalData((data) => {
+      const rows = Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : []
+      const row = rows.find((item) => item?.userId === userId && item?.weekStart === weekStart)
+      refuse(row ? mapPayrollWeekRow(row) : null)
+      row.status = 'open'
+      row.approvedBy = null
+      row.approvedAt = null
+      row.history = [...(Array.isArray(row.history) ? row.history : []), record]
+      row.updatedAt = nowIso()
+      return { changed: true, result: { row: mapPayrollWeekRow(row) } }
+    })
+  }
+
+  /**
+   * MARK PAY PERIOD PAID, for several people: per person ONE transaction under
+   * that person's lock. A person is paid only when EVERY week of the period in
+   * which they have time is approved (a week with no time and no row is
+   * stamped paid too, so nothing can be added to a paid period); both weeks'
+   * rows become `paid` and the history gains `{ action: 'paid', by, byName, at }`.
+   * There is no un-pay: Alex clears a mistaken press by hand.
+   *
+   * @returns {Promise<Array<{ userId: string, ok: boolean, state: string, weeks?: object[], hours?: number, missing?: number[] }>>}
+   *   one answer per person; `ok: false` says why in `state` (not_ready, paid, no_time).
+   */
+  async markPayrollPeriodPaid({ userIds, weekStarts, by, byName = '', at = nowIso(), today } = {}) {
+    // The period-ended guard needs the firm's day: a caller that forgets it must fail loudly, never skip the guard.
+    if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+      throw new Error('markPayrollPeriodPaid needs today (the firm\'s day, yyyy-mm-dd)')
+    }
+    const record = { action: 'paid', by, byName, at }
+    const periodEnd = addDaysIso(weekStarts[0], 13)
+    const answers = []
+    for (const userId of userIds) {
+      if (this.pool) {
+        const client = await this.pool.connect()
+        try {
+          await client.query('begin')
+          await this._lockPayrollPeople(client, [userId])
+          const held = await client.query(
+            `select ${PAYROLL_WEEK_SELECT} from payroll_week_approvals where user_id = $1 and week_start = any($2::date[]) for update`,
+            [userId, weekStarts],
+          )
+          const rows = weekStarts.map((weekStart) => {
+            const found = held.rows.find((item) => item.week_start === weekStart)
+            return found ? mapPayrollWeekRow(found) : null
+          })
+          const timeRows = await client.query(
+            // FOR SHARE: waits for a whole-workspace save in flight (its EXCLUSIVE table lock), like approve does.
+            `select to_jsonb(t) as stored from time_entries t where user_id = $1 and entry_date >= $2::date and entry_date < ($2::date + 14) for share`,
+            [userId, weekStarts[0]],
+          )
+          const periodEntries = timeRows.rows.map((item) => mapStoredTimeEntryJson(item.stored))
+          const hasTime = weekStarts.map((weekStart) => periodEntries.some((entry) => sundayOf(entry.date) === weekStart))
+          const eligibility = periodPaidEligibility({ rows, hasTime, today, periodEnd })
+          if (eligibility.state !== 'ready') {
+            await client.query('rollback')
+            answers.push({ userId, ok: false, state: eligibility.state, missing: eligibility.missing })
+            continue
+          }
+          const saved = []
+          for (const weekStart of weekStarts) {
+            // A week already paid is left exactly as it is (no second history line).
+            if (rows[weekStarts.indexOf(weekStart)]?.status === 'paid') continue
+            const result = await client.query(
+              `insert into payroll_week_approvals (id, user_id, week_start, status, history, updated_at)
+               values ($1, $2, $3::date, 'paid', $4::jsonb, now())
+               on conflict (user_id, week_start) do update
+                 set status = 'paid',
+                     history = payroll_week_approvals.history || excluded.history,
+                     updated_at = now()
+               returning ${PAYROLL_WEEK_SELECT}`,
+              [`pwa-${randomUUID().slice(0, 12)}`, userId, weekStart, JSON.stringify([record])],
+            )
+            saved.push(mapPayrollWeekRow(result.rows[0]))
+          }
+          await client.query('commit')
+          answers.push({ userId, ok: true, state: 'paid', weeks: saved, hours: payrollHoursOf(periodEntries) })
+        } catch (error) {
+          await client.query('rollback').catch(() => {})
+          throw error
+        } finally {
+          client.release()
+        }
+        continue
+      }
+      answers.push(
+        await mutateLocalData((data) => {
+          const rowsAll = Array.isArray(data.payrollWeekApprovals) ? data.payrollWeekApprovals : []
+          const rows = weekStarts.map((weekStart) => {
+            const found = rowsAll.find((item) => item?.userId === userId && item?.weekStart === weekStart)
+            return found ? mapPayrollWeekRow(found) : null
+          })
+          const mine = (Array.isArray(data.timeEntries) ? data.timeEntries : []).filter(
+            (entry) =>
+              entry?.employeeId === userId &&
+              typeof entry?.date === 'string' &&
+              entry.date.slice(0, 10) >= weekStarts[0] &&
+              entry.date.slice(0, 10) <= periodEnd,
+          )
+          const hasTime = weekStarts.map((weekStart) => mine.some((entry) => sundayOf(entry.date.slice(0, 10)) === weekStart))
+          const eligibility = periodPaidEligibility({ rows, hasTime, today, periodEnd })
+          if (eligibility.state !== 'ready') {
+            return { changed: false, result: { userId, ok: false, state: eligibility.state, missing: eligibility.missing } }
+          }
+          const saved = weekStarts.filter((weekStart) => rows[weekStarts.indexOf(weekStart)]?.status !== 'paid').map((weekStart) => {
+            let row = rowsAll.find((item) => item?.userId === userId && item?.weekStart === weekStart)
+            if (!row) {
+              row = newFilePayrollWeekRow(userId, weekStart)
+              rowsAll.push(row)
+            }
+            row.status = 'paid'
+            row.history = [...(Array.isArray(row.history) ? row.history : []), record]
+            row.updatedAt = nowIso()
+            return mapPayrollWeekRow(row)
+          })
+          data.payrollWeekApprovals = rowsAll
+          return { changed: true, result: { userId, ok: true, state: 'paid', weeks: saved, hours: payrollHoursOf(mine) } }
+        }),
+      )
+    }
+    return answers
   }
 
   /**

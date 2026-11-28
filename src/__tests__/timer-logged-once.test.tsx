@@ -482,7 +482,8 @@ describe('App wires the rules together (read from App.tsx)', () => {
     expect(stop).toContain("outcome: 'already_logged'")
     // A list refused for naming one stretch twice is a clean refusal, not the alarm, and not "already logged".
     const update = between('const saveTimeEntryPatch = async (', 'const updateTimeEntry = async (')
-    expect(update).toContain("if (isDuplicateSessionRefusal(error)) {")
+    // ...and so is a week locked for payroll (payroll approvals ship 3): its sentence is read, the timer keeps running.
+    expect(update).toContain('if (isDuplicateSessionRefusal(error) || isPayrollLockRefusal(error)) {')
     expect(update).not.toContain('isTimerAlreadyLogged')
   })
 })

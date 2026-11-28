@@ -250,7 +250,7 @@ const lead = (value: string) => Number((value.match(/\$([\d,]+\.\d{2})/)?.[1] ??
 /** Opens the Payroll review tab and waits for the cost rates to land. */
 async function openReview() {
   const view = renderApprovals()
-  fireEvent.click(screen.getByRole('tab', { name: 'Payroll review' }))
+  fireEvent.click(screen.getByRole('tab', { name: /^Payroll review/ }))
   await waitFor(() => expect(mockFetchRateVersions).toHaveBeenCalled())
   const section = await screen.findByRole('region', { name: 'Payroll review' })
   await waitFor(() => expect(screen.queryByText(RATES_LOADING_TEXT)).toBeNull())
@@ -273,20 +273,31 @@ async function renderReport(member?: string) {
 }
 
 describe('the tab', () => {
-  it('is the first tab, for an owner, and the page still opens where it did', () => {
+  // Payroll approvals ship 3: the Approval queue is gone and the page OPENS on Payroll review.
+  it('is the first tab, for an owner, and the page opens on it (no Approval queue any more)', async () => {
     renderApprovals()
     const tabs = screen.getAllByRole('tab')
     expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
       'Payroll review',
       'Weekly submissions',
-      'Approval queue',
       'Timesheet locks',
     ])
-    // Opening the page still lands on the first of the OLD tabs with pending
-    // work (a week is waiting on Weekly submissions), exactly as before.
-    expect(screen.getByRole('tab', { name: /Weekly submissions/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByRole('region', { name: 'Payroll review' })).toBeNull()
-    expect(mockFetchRateVersions).not.toHaveBeenCalled()
+    expect(screen.getByRole('tab', { name: /^Payroll review/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('region', { name: 'Payroll review' })).toBeInTheDocument()
+  })
+
+  it('an old link to the Approval queue lands on Payroll review, where the waiting entries are now', async () => {
+    renderApprovals('/time-approvals?section=queue')
+    expect(screen.getByRole('tab', { name: /^Payroll review/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('region', { name: 'Payroll review' })).toBeInTheDocument()
+  })
+
+  it('Weekly submissions is a read-only record: no Approve week, Reject or Reopen, and a way to Payroll review', async () => {
+    renderApprovals('/time-approvals?section=weekly')
+    const region = await screen.findByRole('region', { name: 'Weekly submissions' })
+    expect(within(region).queryByRole('button', { name: /Approve week|Reject|Reopen|Review entries/ })).toBeNull()
+    expect(within(region).getByRole('button', { name: 'Open Payroll review' })).toBeInTheDocument()
+    expect(within(region).getByText(/Weeks are approved and reopened on Payroll review/)).toBeInTheDocument()
   })
 
   it('opens from ?section=payroll and says, in plain text at the top, that it changes nothing', async () => {
@@ -295,7 +306,7 @@ describe('the tab', () => {
     const purpose = within(section).getByText(REVIEW_ONLY_TEXT)
     expect(purpose).not.toHaveClass('muted-text')
     expect(REVIEW_ONLY_TEXT).toBe(
-      'Review only: nothing here approves, sends back or changes any time. Look the week over here, then approve on the Weekly submissions tab or in the Approval queue. Approving there does not lock the time, so it can still be edited.',
+      'Actions are not available right now, so nothing here approves or changes time. Reload in a moment. If this stays, tell Alex.',
     )
   })
 
@@ -313,12 +324,10 @@ describe('the tab', () => {
     expect(mockFetchRateVersions).not.toHaveBeenCalled()
   })
 
-  it("the old tab's Approve week no longer claims to seal the week", () => {
+  it('the old tab has no Approve week button at all, so nothing claims to seal a week it does not lock', () => {
     const source = readFileSync(resolve(__dirname, '../pages/TimeApprovalsPage.tsx'), 'utf8')
-    expect(source).toContain(
-      'title="Approve every pending entry in this week. This does not lock the time: it can still be edited."',
-    )
-    expect(source).not.toContain('title="Approve this week and seal every pending entry in it"')
+    expect(source).not.toContain('Approve week')
+    expect(source).not.toContain('seal every pending entry')
   })
 })
 
@@ -401,7 +410,7 @@ describe('people', () => {
     expect(lines).toEqual([
       'Avery Stone · 11.83 h · submitted Nov 15 · 4 flagged entries · 1 long day',
       'Blair Nunez · 3.25 h · not submitted · 3 flagged entries',
-      'Casey Ruiz · 2.00 h · submitted Nov 15, approved Nov 16 (not locked) · 0 flagged entries',
+      'Casey Ruiz · 2.00 h · submitted Nov 15, approved Nov 16 on the old tab; never locked, so it can still be changed · 0 flagged entries',
       'Dana Price · 2.00 h · submitted Nov 15, week sent back · 0 flagged entries',
       'Fay Former · 0.50 h · not submitted · 0 flagged entries',
     ])
@@ -621,7 +630,7 @@ describe('flags', () => {
     expect(notesOf(section, 'b2')).toEqual([`Clock times edited: ${CLOCK_TIMES_EDITED_TITLE}`])
     expect(cellsOf(mainRow(section, 'b2'))[7]).toBe(`TimerClock times edited: ${CLOCK_TIMES_EDITED_TITLE}`)
     expect(notesOf(section, 'a2')).toEqual([
-      "This entry is waiting for approval. An owner approves it in the Approval queue, or by approving the person's submitted week on the Weekly submissions tab.",
+      "This entry is waiting for approval. It is approved when an owner approves the person's week on this Payroll review tab.",
     ])
   })
 

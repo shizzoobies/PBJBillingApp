@@ -1,5 +1,5 @@
 import { listBlockingWeeks } from '../../lib/time-entry.js'
-import type { TimeEntry, TimesheetLock, WeeklySubmission, WeeklySubmissionStatus } from './types'
+import type { PayrollWeekLock, TimeEntry, TimesheetLock, WeeklySubmission, WeeklySubmissionStatus } from './types'
 import { currentWeekStart, weekRangeOf, weekStartOf } from './utils'
 
 /**
@@ -72,14 +72,22 @@ export function buildTimesheetSubmitPlan({
   entries,
   submissions,
   locks,
+  payrollWeeks,
   todayWeekStart = currentWeekStart(),
 }: {
   employeeId: string
   entries: readonly TimeEntry[]
   submissions: readonly WeeklySubmission[]
   locks?: readonly TimesheetLock[]
+  /** The person's weeks approved for payroll, paid or reopened (a week ever approved never gates and is never offered for Submit). */
+  payrollWeeks?: readonly PayrollWeekLock[]
   todayWeekStart?: string
 }): TimesheetSubmitPlan {
+  const payrollWeekStarts = new Set(
+    (payrollWeeks ?? []).filter((week) => week.userId === employeeId).map((week) => week.weekStart),
+  )
+  const payrollClosed = (weekStart: string) =>
+    (payrollWeeks ?? []).some((week) => week.userId === employeeId && week.weekStart === weekStart && week.status !== 'reopened')
   const lockedPeriods = new Set(
     (locks ?? []).filter((lock) => lock.userId === employeeId).map((lock) => lock.period),
   )
@@ -101,7 +109,7 @@ export function buildTimesheetSubmitPlan({
   // The server's own rule, verbatim. Asking it about an entry dated in the
   // current week is exactly the question the flow needs answered.
   const pastWeeks: SubmitTarget[] = employeeId
-    ? listBlockingWeeks(todayWeekStart, minutesByWeek.keys(), mine, lockedPeriods, todayWeekStart).map(
+    ? listBlockingWeeks(todayWeekStart, minutesByWeek.keys(), mine, lockedPeriods, todayWeekStart, payrollWeekStarts).map(
         (week) => ({
           weekStart: week.weekStart,
           minutes: minutesByWeek.get(week.weekStart) ?? 0,
@@ -120,7 +128,7 @@ export function buildTimesheetSubmitPlan({
     // Same rule the week widgets already use for their button: a pending or
     // approved week is out of the user's hands; a rejected one is theirs again.
     eligible:
-      Boolean(employeeId) && !monthLocked && (!currentStatus || currentStatus === 'rejected'),
+      Boolean(employeeId) && !monthLocked && !payrollClosed(todayWeekStart) && (!currentStatus || currentStatus === 'rejected'),
   }
 
   if (pastWeeks.length > 0) {
@@ -188,6 +196,7 @@ export function submitTimesheetButtonState({
   entries,
   submissions,
   locks,
+  payrollWeeks,
   viewedWeekStart,
   previewMode = false,
   todayWeekStart = currentWeekStart(),
@@ -196,6 +205,7 @@ export function submitTimesheetButtonState({
   entries: readonly TimeEntry[]
   submissions: readonly WeeklySubmission[]
   locks?: readonly TimesheetLock[]
+  payrollWeeks?: readonly PayrollWeekLock[]
   /** The Sunday-anchored week the widget is showing (drives the reason text). */
   viewedWeekStart: string
   previewMode?: boolean
@@ -211,7 +221,10 @@ export function submitTimesheetButtonState({
     return { disabled: true, title: 'Sign in to submit a timesheet.' }
   }
 
-  const plan = buildTimesheetSubmitPlan({ employeeId, entries, submissions, locks, todayWeekStart })
+  const plan = buildTimesheetSubmitPlan({ employeeId, entries, submissions, locks, payrollWeeks, todayWeekStart })
+  const viewedPayroll = (payrollWeeks ?? []).find(
+    (week) => week.userId === employeeId && week.weekStart === viewedWeekStart && week.status !== 'reopened',
+  )
   const viewedStatus =
     submissions.find(
       (submission) => submission.userId === employeeId && submission.weekStart === viewedWeekStart,
@@ -242,6 +255,9 @@ export function submitTimesheetButtonState({
     }
   }
 
+  if (viewedPayroll) {
+    return { disabled: true, title: viewedPayroll.status === 'paid' ? 'Paid — this week is closed.' : 'Approved for payroll — this week is closed.' }
+  }
   if (viewedStatus === 'approved') {
     return { disabled: true, title: 'Approved — this week is closed.' }
   }

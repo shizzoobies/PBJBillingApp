@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { lockedLabel } from '../../lib/payroll-week-lock.js'
 import { useAppContext } from '../AppContext'
 import { ReportPeriodControl } from '../components/ReportPeriodControl'
 import { SubmitTimesheetModal } from '../components/SubmitTimesheetModal'
@@ -260,6 +261,10 @@ function WeeklyTimesheetControls({
   const monthLocked = locks.some(
     (lock) => lock.userId === viewedEmployeeId && lock.period === weekStart.slice(0, 7),
   )
+  // A week an owner approved for payroll (or marked paid) is locked: its time cannot be changed.
+  const payrollLock = (data.payrollWeekLocks ?? []).find(
+    (lock) => lock.userId === viewedEmployeeId && lock.weekStart === weekStart,
+  )
 
   const reviewer =
     submission?.reviewedBy && submission.status !== 'pending'
@@ -279,6 +284,7 @@ function WeeklyTimesheetControls({
 
   // Gray the button out when this click has nothing to send — an already
   // submitted or approved week used to leave it bright and clickable.
+  const approverFirst = payrollLock?.approvedByName?.split(' ')[0] || 'the owner who approved it'
   const submitButton = useMemo(
     () =>
       submitTimesheetButtonState({
@@ -286,10 +292,11 @@ function WeeklyTimesheetControls({
         entries: data.timeEntries ?? [],
         submissions,
         locks,
+        payrollWeeks: data.payrollWeekLocks,
         viewedWeekStart: weekStart,
         previewMode,
       }),
-    [activeEmployeeId, data.timeEntries, submissions, locks, weekStart, previewMode],
+    [activeEmployeeId, data.timeEntries, submissions, locks, data.payrollWeekLocks, weekStart, previewMode],
   )
 
   return (
@@ -314,6 +321,23 @@ function WeeklyTimesheetControls({
           </span>
         ) : null}
         {monthLocked ? <span className="status-pill">Month locked</span> : null}
+        {payrollLock ? (
+          <span
+            className="status-pill"
+            data-payroll-lock={payrollLock.status}
+            title={
+              payrollLock.status === 'reopened'
+                ? 'This week was reopened, so its time can be changed again. It will be approved again when it is right.'
+                : payrollLock.status === 'paid'
+                  ? `This week has been paid, so its time can't be changed. If something is wrong, tell ${approverFirst} so the time can go in a later week.`
+                  : `This week was approved for payroll, so its time can't be changed. If something is wrong, tell ${approverFirst}; the week can be reopened.`
+            }
+          >
+            {payrollLock.status === 'reopened'
+              ? `Reopened${payrollLock.reopenedByName ? ` by ${payrollLock.reopenedByName.split(' ')[0]}` : ''}`
+              : lockedLabel(payrollLock.status)}
+          </span>
+        ) : null}
       </div>
 
       {role !== 'owner' && isOwnWeek ? (
@@ -340,6 +364,7 @@ function WeeklyTimesheetControls({
           entries={data.timeEntries ?? []}
           submissions={submissions}
           locks={locks}
+          payrollWeeks={data.payrollWeekLocks}
           previewMode={previewMode}
           onSubmit={submitWeeklyTimesheet}
           onClose={() => setFlowOpen(false)}

@@ -1,61 +1,39 @@
-import { CheckCircle2, ChevronDown, ChevronRight, Eye, Lock, LockOpen, XCircle } from 'lucide-react'
+import { Lock, LockOpen } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { PayrollReviewSection } from '../components/PayrollReviewSection'
+import type { Employee, PayrollWeekLock, TimeEntry, WeeklySubmission } from '../lib/types'
+import { instantDayText } from '../../lib/payroll-week-approvals.js'
+import { oldApprovalText } from '../lib/payrollReviewText'
+import { APPROVAL_SECTION_ANCHORS, activeApprovalTab } from '../lib/approvalSections'
 import {
-  CLOCK_TIMES_EDITED_CHIP,
-  CLOCK_TIMES_EDITED_TITLE,
-  HOW_LOGGED_LABEL,
-  clockSpansOf,
-  howLogged,
-} from '../lib/payrollClock'
-import type {
-  Checklist,
-  Client,
-  Employee,
-  TimeEntry,
-  WeeklySubmission,
-} from '../lib/types'
-import {
-  APPROVAL_SECTION_ANCHORS,
-  resolveApprovalSection,
-  type ApprovalSection,
-} from '../lib/approvalSections'
-import {
-  clientName,
   employeeName,
-  effectiveSessions,
-  formatAuditStamp,
   formatHoursMinutes,
   getBillingPeriodLabel,
   getWeekLabel,
-  isGroupHoldingEntry,
   localDateOnly,
-  sessionMinutes,
-  taskTitleFor,
   weekRangeOf,
 } from '../lib/utils'
 
-type StatusFilter = 'pending' | 'rejected' | 'all'
-
-/** Tab order — also the order `resolveApprovalSection` scans for pending work. */
-const APPROVAL_TABS: Array<{ key: ApprovalSection; label: string }> = [
+/**
+ * The tabs after Payroll review (payroll approvals ship 3). The Approval queue
+ * is gone: entries are approved by approving the week on Payroll review. Weekly
+ * submissions is a read-only record, and Timesheet locks (the month lock) is
+ * unchanged.
+ */
+const APPROVAL_TABS: Array<{ key: 'weekly' | 'locks'; label: string }> = [
   { key: 'weekly', label: 'Weekly submissions' },
-  { key: 'queue', label: 'Approval queue' },
   { key: 'locks', label: 'Timesheet locks' },
 ]
 
+
+
 /**
- * PAYROLL REVIEW, the FIRST tab (featreq-20b13da0, ship 1): read-only. It sits
- * before the three above but is kept OUT of `resolveApprovalSection`, so the
- * page still opens where it always did (the first tab with pending work) and
- * nothing about the three existing tabs changes. It opens on a click, on
- * `?section=payroll`, or on `#payroll-review`. Owner only, never while
- * previewing someone else.
+ * PAYROLL REVIEW, the FIRST tab (featreq-20b13da0): where weeks are reviewed,
+ * approved (and locked), reopened and marked paid. The page OPENS on it. Owner
+ * only, never while previewing someone else.
  */
-const PAYROLL_SECTION = 'payroll'
-const PAYROLL_ANCHOR = 'payroll-review'
 
 function previousPeriod(period: string): string {
   const [year, month] = period.split('-').map(Number)
@@ -68,46 +46,8 @@ function previousPeriod(period: string): string {
    entry's task named two ways. */
 
 export function TimeApprovalsPage() {
-  const {
-    data,
-    sessionUser,
-    ownerMode,
-    previewMode,
-    approveTimeEntry,
-    rejectTimeEntry,
-    applyPayrollEntryChange,
-    approveTimeEntriesBatch,
-    updateTimeEntry,
-    lockTimesheet,
-    unlockTimesheet,
-    approveWeeklySubmission,
-    reopenWeeklySubmission,
-    rejectWeeklySubmission,
-  } = useAppContext()
-
-  // Owner-only: move an entry mis-filed under the wrong person (e.g. a leftover
-  // seed employee) to the correct team member.
-  const reassignEntry = (entryId: string, employeeId: string) =>
-    updateTimeEntry(entryId, { employeeId })
-
-  // The owner's backstop on ad hoc: employees flag their own time at entry, and
-  // review is where a missed flag gets added or a wrong one taken off. This
-  // whole page is owner-gated below, and the PATCH route refuses a non-owner any
-  // edit to somebody else's entry — so the rule is enforced on the server, not
-  // merely hidden here.
-  //
-  // Unlike the reassign control beside it, this does NOT cost an approved entry
-  // its sign-off. Approval asks "is this record of the work right", and the flag
-  // does not touch that — it decides how the time BILLS. Re-queueing would make
-  // the backstop yank the row out of the list she is working through, which is
-  // the opposite of what a backstop is for. The server carves out exactly this
-  // case and nothing wider: a bookkeeper re-flagging their own approved time
-  // still goes back through approval, and so does an owner's change the moment
-  // it carries any other field. See `editRequiresReapproval`.
-  const setEntryAdhoc = (entryId: string, isAdhoc: boolean) =>
-    updateTimeEntry(entryId, { isAdhoc })
-
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending')
+  const { data, sessionUser, ownerMode, previewMode, applyPayrollEntryChange, lockTimesheet, unlockTimesheet } =
+    useAppContext()
 
   // Month-end's period lives HERE, not inside MonthEndSection, so its tab count
   // describes the month actually shown in its table. A count that disagreed
@@ -122,16 +62,12 @@ export function TimeApprovalsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
 
-  // Pending work per tab. These count exactly what each section lists as
-  // outstanding, so the label can't contradict the body.
-  const sectionCounts: Record<ApprovalSection, number> = useMemo(() => {
+  // The Weekly submissions tab counts the submitted weeks still waiting on
+  // Payroll review (approving a week there marks its submission approved).
+  // Timesheet locks counts the people whose finished month is not locked yet.
+  const sectionCounts: Record<'weekly' | 'locks', number> = useMemo(() => {
     const weekly = (data.weeklySubmissions ?? []).filter(
       (submission) => submission.status === 'pending',
-    ).length
-    // Same exclusion the queue itself applies: unsplit group holding entries
-    // are drafts, not submissions awaiting review.
-    const queue = data.timeEntries.filter(
-      (entry) => !isGroupHoldingEntry(entry) && entry.approvalStatus === 'pending',
     ).length
     // Only a month that has already ENDED can be locked, so a current/future
     // month has nothing outstanding no matter how many people are unlocked.
@@ -144,25 +80,19 @@ export function TimeApprovalsPage() {
               ),
           ).length
         : 0
-    return { weekly, queue, locks }
-  }, [
-    data.weeklySubmissions,
-    data.timeEntries,
-    data.employees,
-    data.timesheetLocks,
-    lockPeriod,
-  ])
+    return { weekly, locks }
+  }, [data.weeklySubmissions, data.employees, data.timesheetLocks, lockPeriod])
 
-  const activeSection = resolveApprovalSection({
-    sectionParam: searchParams.get('section'),
-    hash: location.hash,
-    counts: sectionCounts,
-  })
+  // Entries waiting for approval: what the old Approval queue tab counted, now on the tab she has to click.
+  const waitingEntries = data.timeEntries.filter(
+    (entry) => entry.approvalStatus === 'pending' && (entry.clientId || entry.isAdministrative),
+  ).length
 
-  // Always WRITE the param, even for the first tab: without it the resolver
-  // would fall back to "first section with pending work" and yank the owner
-  // straight back out of the quiet tab they just picked.
-  const setSection = (next: ApprovalSection | typeof PAYROLL_SECTION) => {
+  const activeTab = activeApprovalTab(searchParams.get('section'), location.hash)
+
+  // Always WRITE the param, even for the first tab, so a link that arrives later
+  // never moves the owner off the tab they just picked.
+  const setSection = (next: 'payroll' | 'weekly' | 'locks') => {
     const params = new URLSearchParams(searchParams)
     params.set('section', next)
     setSearchParams(params, { replace: true })
@@ -175,20 +105,10 @@ export function TimeApprovalsPage() {
   // Owner only, and never while previewing: a preview shows what the
   // previewed person sees, and pay data is not theirs.
   const showPayrollReview = !previewMode
-  const payrollActive =
-    showPayrollReview &&
-    (searchParams.get('section') === PAYROLL_SECTION ||
-      (!searchParams.get('section') && location.hash.replace(/^#/, '') === PAYROLL_ANCHOR))
+  const payrollActive = showPayrollReview && activeTab === 'payroll'
+  const activeSection = activeTab === 'payroll' ? 'weekly' : activeTab
 
-  // Include owners too: an owner can log their own time (timer or manual), and
-  // those entries also land in the approval queue — so the owner needs to see
-  // and approve them. Empty groups are dropped downstream, so an owner only
-  // appears here when they actually have entries awaiting review.
   const employees = data.employees
-  // The approval queue also groups by FORMER team members so their pending
-  // time stays approvable (active list alone would orphan it). A catch-all in
-  // the queue handles any remaining unmatched employeeId.
-  const approvalEmployees = [...data.employees, ...(data.inactiveEmployees ?? [])]
 
   return (
     <section
@@ -199,13 +119,11 @@ export function TimeApprovalsPage() {
         <div>
           <h1>Time Approvals</h1>
           <p className="productivity-subtitle">
-            Review submitted time, then lock each month once it is signed off.
+            Review each week, approve it to lock it for payroll, mark the pay period paid, then lock each month once it is signed off.
           </p>
         </div>
 
-        {/* Weekly submissions / Approval queue / Timesheet locks. Navigation
-            only — each section below is unchanged, it is just no longer at the
-            bottom of a very long scroll. */}
+        {/* Payroll review / Weekly submissions / Timesheet locks. */}
         <div className="task-area-tabs" role="tablist" aria-label="Approval sections">
           {showPayrollReview ? (
             <button
@@ -213,9 +131,10 @@ export function TimeApprovalsPage() {
               role="tab"
               aria-selected={payrollActive}
               className={payrollActive ? 'task-area-tab is-active' : 'task-area-tab'}
-              onClick={() => setSection(PAYROLL_SECTION)}
+              onClick={() => setSection('payroll')}
             >
               Payroll review
+              <span className="task-area-tab-count">{waitingEntries}</span>
             </button>
           ) : null}
           {APPROVAL_TABS.map((tab) => {
@@ -234,7 +153,7 @@ export function TimeApprovalsPage() {
                 onClick={() => setSection(tab.key)}
               >
                 {tab.label}
-                <span className="task-area-tab-count">{count}</span>
+                {tab.key === 'weekly' ? null : <span className="task-area-tab-count">{count}</span>}
               </button>
             )
           })}
@@ -250,39 +169,19 @@ export function TimeApprovalsPage() {
           entries={data.timeEntries}
           submissions={data.weeklySubmissions ?? []}
           onEntryChange={applyPayrollEntryChange}
+          ownerId={sessionUser?.id ?? ''}
+          initialWeek={searchParams.get('week') ?? undefined}
           ownerName={data.employees.find((member) => member.id === sessionUser?.id)?.name ?? sessionUser?.name ?? ''}
         />
       ) : null}
 
       {!payrollActive && activeSection === 'weekly' ? (
-        <WeeklyReviewSection
+        <WeeklySubmissionsRecord
           submissions={data.weeklySubmissions ?? []}
           employees={data.employees}
-          clients={data.clients}
-          checklists={data.checklists}
           entries={data.timeEntries}
-          onApprove={approveWeeklySubmission}
-          onReopen={reopenWeeklySubmission}
-          onReject={rejectWeeklySubmission}
-          onApproveEntry={approveTimeEntry}
-          onRejectEntry={rejectTimeEntry}
-        />
-      ) : null}
-
-      {!payrollActive && activeSection === 'queue' ? (
-        <ApprovalQueue
-          employees={approvalEmployees}
-          reassignTargets={data.employees}
-          clients={data.clients}
-          checklists={data.checklists}
-          entries={data.timeEntries}
-          statusFilter={statusFilter}
-          onStatusFilter={setStatusFilter}
-          onApprove={approveTimeEntry}
-          onReject={rejectTimeEntry}
-          onApproveBatch={approveTimeEntriesBatch}
-          onReassign={reassignEntry}
-          onSetAdhoc={setEntryAdhoc}
+          payrollLocks={data.payrollWeekLocks ?? []}
+          onOpenPayrollReview={() => setSection('payroll')}
         />
       ) : null}
 
@@ -302,1053 +201,83 @@ export function TimeApprovalsPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Weekly review — pending lock-for-review submissions, owner approves/rejects
+// Weekly submissions: a record (payroll approvals ship 3)
 // ---------------------------------------------------------------------------
 
 /**
- * Top-of-page section that surfaces every pending weekly submission so an
- * owner can approve / reject in one place. Approving auto-approves all
- * pending time entries in that user's Sun-Sat week (handled by the
- * `approveWeeklySubmission` handler). Rejecting requires a note explaining
- * the rationale — the submitter sees it on their time page.
+ * Who submitted which week, and when. Read only: weeks are approved, sent back
+ * and reopened on the Payroll review tab now (an old approve, send back or
+ * reopen answers "Weeks are approved on the Payroll review tab now."). Staff
+ * still SUBMIT their week exactly as before.
  */
-function WeeklyReviewSection({
+function WeeklySubmissionsRecord({
   submissions,
   employees,
-  clients,
-  checklists,
   entries,
-  onApprove,
-  onReopen,
-  onReject,
-  onApproveEntry,
-  onRejectEntry,
+  payrollLocks,
+  onOpenPayrollReview,
 }: {
   submissions: WeeklySubmission[]
   employees: Employee[]
-  clients: Client[]
-  checklists: Checklist[]
   entries: TimeEntry[]
-  onApprove: (submissionId: string) => Promise<void>
-  onReopen: (submissionId: string) => Promise<void>
-  onReject: (submissionId: string, note: string) => Promise<void>
-  onApproveEntry: (entryId: string) => Promise<void>
-  onRejectEntry: (entryId: string, note: string) => Promise<void>
+  payrollLocks: PayrollWeekLock[]
+  onOpenPayrollReview: () => void
 }) {
-  const [pendingId, setPendingId] = useState<string | null>(null)
-  // The submission whose entries are open in the final-review modal (null = none).
-  const [reviewSubmission, setReviewSubmission] = useState<WeeklySubmission | null>(null)
-  // Map<submissionId, draftNote> — local state for each pending row's
-  // rejection-note textarea. Cleared on approve/reject success.
-  const [notes, setNotes] = useState<Record<string, string>>({})
-
-  const pending = useMemo(
+  const rows = useMemo(
     () =>
       submissions
-        .filter((submission) => submission.status === 'pending')
         .slice()
-        .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
+        .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+        .slice(0, 60),
     [submissions],
   )
-
-  // Recently APPROVED weeks, so an owner can undo an approval done in error.
-  // Capped so the list stays short; newest sign-offs first.
-  const approved = useMemo(
-    () =>
-      submissions
-        .filter((submission) => submission.status === 'approved')
-        .slice()
-        .sort((a, b) => (b.reviewedAt ?? '').localeCompare(a.reviewedAt ?? ''))
-        .slice(0, 12),
-    [submissions],
-  )
-
-  const handleApprove = async (submissionId: string) => {
-    setPendingId(submissionId)
-    try {
-      await onApprove(submissionId)
-      setNotes((current) => {
-        const next = { ...current }
-        delete next[submissionId]
-        return next
-      })
-    } finally {
-      setPendingId(null)
+  const statusOf = (submission: WeeklySubmission) => {
+    const lock = payrollLocks.find((item) => item.userId === submission.userId && item.weekStart === submission.weekStart)
+    if (lock?.status === 'reopened') {
+      const day = instantDayText(lock.reopenedAt ?? undefined)
+      return `reopened${day ? ` ${day}` : ''}, waiting to be approved again`
     }
+    if (lock) return lock.status === 'paid' ? 'paid' : 'approved for payroll'
+    if (submission.status === 'pending') return 'waiting on Payroll review'
+    if (submission.status === 'rejected') return 'sent back to be fixed and resubmitted'
+    return oldApprovalText()
   }
-
-  const handleReject = async (submissionId: string) => {
-    const note = (notes[submissionId] ?? '').trim()
-    if (!note) {
-      window.alert('Add a short rejection note so the bookkeeper knows what to fix.')
-      return
-    }
-    setPendingId(submissionId)
-    try {
-      await onReject(submissionId, note)
-      setNotes((current) => {
-        const next = { ...current }
-        delete next[submissionId]
-        return next
-      })
-    } finally {
-      setPendingId(null)
-    }
-  }
-
-  const handleReopen = async (submissionId: string) => {
-    const submission = approved.find((entry) => entry.id === submissionId)
-    const who = submission ? employeeName(employees, submission.userId) : 'this person'
-    if (
-      !window.confirm(
-        `Reopen ${who}'s week of ${submission?.weekStart ?? ''}?\n\nThe approval is undone: the week goes back to "pending" for review and its time entries become editable again. (If the month is also locked, unlock it below so they can make changes.)`,
-      )
-    ) {
-      return
-    }
-    setPendingId(submissionId)
-    try {
-      await onReopen(submissionId)
-    } finally {
-      setPendingId(null)
-    }
-  }
-
   return (
-    <section
-      className="panel"
-      id={APPROVAL_SECTION_ANCHORS.weekly}
-      aria-label="Weekly submissions"
-    >
+    <section className="panel" id={APPROVAL_SECTION_ANCHORS.weekly} aria-label="Weekly submissions">
       <div className="section-heading">
         <div>
           <h2 style={{ margin: 0 }}>Weekly submissions</h2>
           <p className="productivity-subtitle" style={{ margin: '4px 0 0 0' }}>
-            Approve a week to seal every pending time entry inside it. Rejecting unlocks
-            the week so the bookkeeper can edit and resubmit.
+            A record of who submitted which week. Weeks are approved and reopened on Payroll review; to send something back, send back the entry there. To move an entry to another person, edit it on the Time page (reopen the week first if it is approved). In an approved week, Billable and Ad hoc can still be changed in the invoice's Hours this period panel.
           </p>
         </div>
-        <span className="status-pill">{pending.length} pending</span>
+        <button type="button" className="secondary-action" onClick={onOpenPayrollReview}>
+          Open Payroll review
+        </button>
       </div>
-
-      {pending.length === 0 ? (
-        <p className="checklist-empty-hint">Nothing pending review.</p>
+      {rows.length === 0 ? (
+        <p className="checklist-empty-hint">No weeks submitted yet.</p>
       ) : (
-        <ul
-          style={{
-            listStyle: 'none',
-            padding: 0,
-            margin: 0,
-            display: 'grid',
-            gap: 12,
-          }}
-        >
-          {pending.map((submission) => {
+        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+          {rows.map((submission) => {
             const { start, end } = weekRangeOf(submission.weekStart)
-            const totalMinutes = entries
-              .filter(
-                (entry) =>
-                  entry.employeeId === submission.userId &&
-                  entry.date >= start &&
-                  entry.date <= end,
-              )
+            const minutes = entries
+              .filter((entry) => entry.employeeId === submission.userId && entry.date >= start && entry.date <= end)
               .reduce((sum, entry) => sum + entry.minutes, 0)
-            const inFlight = pendingId === submission.id
             return (
-              <li
-                key={submission.id}
-                style={{
-                  padding: 12,
-                  borderTop: '1px solid var(--border-subtle, #eee)',
-                  display: 'grid',
-                  gap: 8,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'baseline',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <strong>{employeeName(employees, submission.userId)}</strong>
-                    <span className="checklist-meta-line">
-                      {getWeekLabel(submission.weekStart)} ·{' '}
-                      {formatHoursMinutes(totalMinutes)} logged · submitted{' '}
-                      {new Date(submission.submittedAt).toLocaleString()}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="secondary-action"
-                      disabled={inFlight}
-                      onClick={() => setReviewSubmission(submission)}
-                      title="Open every entry in this week for one last look before approving"
-                    >
-                      <Eye size={14} />
-                      Review entries
-                    </button>
-                    <button
-                      type="button"
-                      className="primary-action"
-                      disabled={inFlight}
-                      onClick={() => void handleApprove(submission.id)}
-                      title="Approve every pending entry in this week. This does not lock the time: it can still be edited."
-                    >
-                      <CheckCircle2 size={14} />
-                      Approve week
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-action danger"
-                      disabled={inFlight}
-                      onClick={() => void handleReject(submission.id)}
-                      title="Reject so the bookkeeper can edit and resubmit"
-                    >
-                      <XCircle size={14} />
-                      Reject
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  className="input"
-                  rows={2}
-                  placeholder="Rejection note (required to reject) — e.g. 'Missing description on Tue 1/16'"
-                  value={notes[submission.id] ?? ''}
-                  onChange={(event) =>
-                    setNotes((current) => ({ ...current, [submission.id]: event.target.value }))
-                  }
-                />
+              <li key={submission.id} style={{ padding: '10px 12px', borderTop: '1px solid var(--border-subtle, #eee)' }}>
+                <strong>{employeeName(employees, submission.userId)}</strong>
+                <span className="checklist-meta-line">
+                  {getWeekLabel(submission.weekStart)} · {formatHoursMinutes(minutes)} logged · submitted{' '}
+                  {new Date(submission.submittedAt).toLocaleString()} · {statusOf(submission)} ·{' '}
+                  <Link to={`/time-approvals?section=payroll&week=${submission.weekStart}`}>Open this week on Payroll review</Link>
+                </span>
               </li>
             )
           })}
         </ul>
       )}
-      {approved.length > 0 ? (
-        <div className="weekly-approved">
-          <div className="section-heading" style={{ marginTop: 4 }}>
-            <div>
-              <h3 style={{ margin: 0 }}>Recently approved</h3>
-              <p className="productivity-subtitle" style={{ margin: '4px 0 0 0' }}>
-                Approved a week by mistake? <strong>Reopen</strong> it to undo the approval — the
-                week goes back to pending and its entries become editable again. If that month is
-                also locked, unlock it in the Month-end section below.
-              </p>
-            </div>
-          </div>
-          <ul
-            style={{ listStyle: 'none', padding: 0, margin: '8px 0 0', display: 'grid', gap: 8 }}
-          >
-            {approved.map((submission) => {
-              const inFlight = pendingId === submission.id
-              return (
-                <li
-                  key={submission.id}
-                  style={{
-                    padding: '10px 12px',
-                    borderTop: '1px solid var(--border-subtle, #eee)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span>
-                    <strong>{employeeName(employees, submission.userId)}</strong>
-                    {' · week of '}
-                    {submission.weekStart}
-                    {submission.reviewedBy
-                      ? ` · approved by ${employeeName(employees, submission.reviewedBy)}`
-                      : ''}
-                  </span>
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    disabled={inFlight}
-                    onClick={() => void handleReopen(submission.id)}
-                    title="Undo this approval — reopens the week for editing and re-review"
-                  >
-                    <LockOpen size={14} />
-                    Reopen
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ) : null}
-      {reviewSubmission ? (
-        <WeekReviewModal
-          submission={reviewSubmission}
-          employees={employees}
-          clients={clients}
-          checklists={checklists}
-          entries={entries}
-          onApproveEntry={onApproveEntry}
-          onRejectEntry={onRejectEntry}
-          onApprove={async () => {
-            await handleApprove(reviewSubmission.id)
-            setReviewSubmission(null)
-          }}
-          onClose={() => setReviewSubmission(null)}
-        />
-      ) : null}
     </section>
-  )
-}
-
-/**
- * Final-review modal: lists every time entry in a submitted week so an owner
- * can do one last look before sealing it. Approve right from here.
- */
-function WeekReviewModal({
-  submission,
-  employees,
-  clients,
-  checklists,
-  entries,
-  onApproveEntry,
-  onRejectEntry,
-  onApprove,
-  onClose,
-}: {
-  submission: WeeklySubmission
-  employees: Employee[]
-  clients: Client[]
-  checklists: Checklist[]
-  entries: TimeEntry[]
-  onApproveEntry: (entryId: string) => Promise<void>
-  onRejectEntry: (entryId: string, note: string) => Promise<void>
-  onApprove: () => Promise<void>
-  onClose: () => void
-}) {
-  const [approving, setApproving] = useState(false)
-  const { start, end } = weekRangeOf(submission.weekStart)
-  const weekEntries = useMemo(
-    () =>
-      entries
-        .filter(
-          (entry) =>
-            entry.employeeId === submission.userId &&
-            entry.date >= start &&
-            entry.date <= end,
-        )
-        .sort((a, b) => a.date.localeCompare(b.date)),
-    [entries, submission.userId, start, end],
-  )
-  const totalMinutes = weekEntries.reduce((sum, entry) => sum + entry.minutes, 0)
-  const billableMinutes = weekEntries
-    .filter((entry) => entry.billable)
-    .reduce((sum, entry) => sum + entry.minutes, 0)
-
-  const taskLabelFor = (entry: TimeEntry) => {
-    if (entry.isAdministrative) return 'Administrative'
-    if (entry.taskId) {
-      return checklists.find((checklist) => checklist.id === entry.taskId)?.title ?? '—'
-    }
-    return entry.taskLabel ?? '—'
-  }
-
-  return (
-    <div
-      className="modal-overlay"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <div
-        className="modal-panel week-review-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Weekly time review"
-      >
-        <div className="modal-body">
-          <h2 className="modal-title">
-            {employeeName(employees, submission.userId)} — {getWeekLabel(submission.weekStart)}
-          </h2>
-          <p className="modal-intro">
-            {weekEntries.length} {weekEntries.length === 1 ? 'entry' : 'entries'} ·{' '}
-            {formatHoursMinutes(totalMinutes)} logged · {formatHoursMinutes(billableMinutes)}{' '}
-            billable
-          </p>
-
-          {weekEntries.length === 0 ? (
-            <p className="checklist-empty-hint">No entries in this week.</p>
-          ) : (
-            <div className="week-review-table" role="table">
-              <div className="week-review-row week-review-head" role="row">
-                <span>Date</span>
-                <span>Client</span>
-                <span>Task</span>
-                <span>Notes</span>
-                <span className="week-review-num">Time</span>
-                <span>Status</span>
-              </div>
-              {weekEntries.map((entry) => (
-                <WeekReviewEntryRow
-                  key={entry.id}
-                  entry={entry}
-                  clientLabel={entry.isAdministrative ? '—' : clientName(clients, entry.clientId)}
-                  taskLabel={taskLabelFor(entry)}
-                  employeeLabel={employeeName(employees, entry.employeeId)}
-                  onApproveEntry={onApproveEntry}
-                  onRejectEntry={onRejectEntry}
-                />
-              ))}
-            </div>
-          )}
-
-          <div className="button-row">
-            <button type="button" className="secondary-action" onClick={onClose}>
-              Close
-            </button>
-            <button
-              type="button"
-              className="primary-action"
-              disabled={approving}
-              onClick={async () => {
-                setApproving(true)
-                try {
-                  await onApprove()
-                } finally {
-                  setApproving(false)
-                }
-              }}
-            >
-              <CheckCircle2 size={16} />
-              {approving ? 'Approving…' : 'Approve week'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/**
- * One row in the weekly review modal. Click to expand it into the full entry —
- * who/method/manual reason, the audit session times — plus a quick inline
- * editor (time, notes, billable) so the owner can fix an entry during review.
- */
-function WeekReviewEntryRow({
-  entry,
-  clientLabel,
-  taskLabel,
-  employeeLabel,
-  onApproveEntry,
-  onRejectEntry,
-}: {
-  entry: TimeEntry
-  clientLabel: string
-  taskLabel: string
-  employeeLabel: string
-  onApproveEntry: (entryId: string) => Promise<void>
-  onRejectEntry: (entryId: string, note: string) => Promise<void>
-}) {
-  const [open, setOpen] = useState(false)
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  // Clock in/out for the audit — falls back to the startAt/endAt envelope so
-  // timer + legacy entries show their times here too, not just session entries.
-  const sessions = effectiveSessions(entry)
-
-  const handleReject = async () => {
-    const trimmed = note.trim()
-    if (!trimmed) {
-      setError('Add a note so the bookkeeper knows why it was sent back.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      await onRejectEntry(entry.id, trimmed)
-    } catch {
-      setError('Could not send back — the month may be locked.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleApprove = async () => {
-    setBusy(true)
-    setError('')
-    try {
-      await onApproveEntry(entry.id)
-    } catch {
-      setError('Could not approve this entry.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const statusLabel =
-    entry.approvalStatus === 'approved'
-      ? 'Approved'
-      : entry.approvalStatus === 'rejected'
-        ? 'Rejected'
-        : 'Pending'
-
-  return (
-    <div className={`week-review-entry${open ? ' is-open' : ''}`}>
-      <button
-        type="button"
-        className="week-review-row week-review-row-toggle"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-      >
-        <span className="week-review-caret">
-          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {entry.date.slice(5)}
-        </span>
-        <span>{clientLabel}</span>
-        <span>{taskLabel}</span>
-        <span className="week-review-notes">{entry.description || '—'}</span>
-        <span className="week-review-num">
-          {formatHoursMinutes(entry.minutes)}
-          {entry.billable ? '' : ' · int'}
-        </span>
-        <span className={`time-status-pill time-status-${entry.approvalStatus}`}>{statusLabel}</span>
-      </button>
-      {open ? (
-        <div className="week-review-detail">
-          <div className="week-review-detail-meta">
-            <span>
-              <strong>Logged by:</strong> {employeeLabel}
-            </span>
-            <span>
-              {/* "Timer, clock times edited" when the clock times were edited
-                  after the timer ran: see `howLogged`. */}
-              <strong>Method:</strong>{' '}
-              {entry.entryMethod === 'manual' ? 'Manual' : HOW_LOGGED_LABEL[howLogged(entry, clockSpansOf(entry))]}
-            </span>
-            {entry.manualReason ? (
-              <span>
-                <strong>Manual reason:</strong> {entry.manualReason}
-              </span>
-            ) : null}
-          </div>
-          {sessions.length > 0 ? (
-            <div className="week-review-sessions">
-              {sessions.map((session, index) => (
-                <small key={`${session.startAt}-${index}`}>
-                  {formatAuditStamp(session.startAt)} → {formatAuditStamp(session.endAt)} ·{' '}
-                  {formatHoursMinutes(sessionMinutes(session))}
-                </small>
-              ))}
-            </div>
-          ) : null}
-          <div className="week-review-fullnote">
-            <strong>Notes:</strong> {entry.description || '— none —'} ·{' '}
-            <strong>{formatHoursMinutes(entry.minutes)}</strong>
-            {entry.billable ? ' billable' : ' internal'}
-          </div>
-          {entry.approvalStatus === 'rejected' && entry.approvalNote ? (
-            <p className="week-review-existing-note">
-              Already sent back: “{entry.approvalNote}”
-            </p>
-          ) : null}
-          <label className="field full-span">
-            <span>Note to the bookkeeper (required to send back)</span>
-            <textarea
-              className="input"
-              rows={2}
-              value={note}
-              placeholder="Why this entry needs another look — e.g. wrong client, missing detail, time looks off"
-              onChange={(event) => {
-                setNote(event.target.value)
-                setError('')
-              }}
-            />
-          </label>
-          {error ? <p className="auth-error">{error}</p> : null}
-          <div className="button-row">
-            <button
-              type="button"
-              className="secondary-action danger"
-              disabled={busy}
-              onClick={() => void handleReject()}
-            >
-              <XCircle size={14} />
-              Send back with note
-            </button>
-            <button
-              type="button"
-              className="secondary-action"
-              disabled={busy}
-              onClick={() => void handleApprove()}
-              title="Approve just this entry"
-            >
-              <CheckCircle2 size={14} />
-              Approve this entry
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Approval queue — entries grouped by employee
-// ---------------------------------------------------------------------------
-
-function ApprovalQueue({
-  employees,
-  reassignTargets,
-  clients,
-  checklists,
-  entries,
-  statusFilter,
-  onStatusFilter,
-  onApprove,
-  onReject,
-  onApproveBatch,
-  onReassign,
-  onSetAdhoc,
-}: {
-  employees: Employee[]
-  reassignTargets: Employee[]
-  clients: Client[]
-  checklists: Checklist[]
-  entries: TimeEntry[]
-  statusFilter: StatusFilter
-  onStatusFilter: (value: StatusFilter) => void
-  onApprove: (entryId: string) => Promise<void>
-  onReject: (entryId: string, note: string) => Promise<void>
-  onApproveBatch: (entryIds: string[]) => Promise<void>
-  onReassign: (entryId: string, employeeId: string) => Promise<void>
-  /** Owner backstop: add or remove the ad hoc flag during review. */
-  onSetAdhoc: (entryId: string, isAdhoc: boolean) => Promise<void>
-}) {
-  const filtered = useMemo(() => {
-    // Unsplit group holding entries are drafts — keep them out of approvals
-    // until the owner splits them into per-client billable entries.
-    const approvable = entries.filter((entry) => !isGroupHoldingEntry(entry))
-    if (statusFilter === 'all') return approvable
-    return approvable.filter((entry) => entry.approvalStatus === statusFilter)
-  }, [entries, statusFilter])
-
-  const groups = useMemo(() => {
-    const byEmployee = employees
-      .map((employee) => ({
-        employee,
-        entries: filtered
-          .filter((entry) => entry.employeeId === employee.id)
-          .sort((left, right) => right.date.localeCompare(left.date)),
-      }))
-      .filter((group) => group.entries.length > 0)
-
-    // Safety net: any entry whose employeeId matches no known team member
-    // (active or former) would otherwise be invisible and unapprovable. Surface
-    // them in a single catch-all group so an owner can always act on them.
-    const knownIds = new Set(employees.map((employee) => employee.id))
-    const unmatched = filtered
-      .filter((entry) => !knownIds.has(entry.employeeId))
-      .sort((left, right) => right.date.localeCompare(left.date))
-    if (unmatched.length > 0) {
-      byEmployee.push({
-        employee: { id: '__unattributed__', name: 'Unattributed / former team', role: 'Bookkeeper' },
-        entries: unmatched,
-      })
-    }
-    return byEmployee
-  }, [employees, filtered])
-
-  return (
-    <section className="panel report-section" id={APPROVAL_SECTION_ANCHORS.queue}>
-      <div className="section-heading">
-        <div>
-          <p className="section-kicker">Submitted time</p>
-          <h2>Approval queue</h2>
-        </div>
-        <div className="productivity-segmented" role="group" aria-label="Status filter">
-          <button
-            type="button"
-            className={statusFilter === 'pending' ? 'is-active' : ''}
-            onClick={() => onStatusFilter('pending')}
-          >
-            Pending
-          </button>
-          <button
-            type="button"
-            className={statusFilter === 'rejected' ? 'is-active' : ''}
-            onClick={() => onStatusFilter('rejected')}
-          >
-            Rejected
-          </button>
-          <button
-            type="button"
-            className={statusFilter === 'all' ? 'is-active' : ''}
-            onClick={() => onStatusFilter('all')}
-          >
-            All
-          </button>
-        </div>
-      </div>
-
-      {groups.length === 0 ? (
-        <p className="empty-state">
-          {statusFilter === 'pending'
-            ? 'No time entries are waiting for approval.'
-            : 'Nothing to show for this filter.'}
-        </p>
-      ) : (
-        <div className="approval-groups">
-          {groups.map((group) => (
-            <EmployeeApprovalGroup
-              key={group.employee.id}
-              employee={group.employee}
-              entries={group.entries}
-              clients={clients}
-              checklists={checklists}
-              reassignTargets={reassignTargets}
-              knownEmployees={employees}
-              onApprove={onApprove}
-              onReject={onReject}
-              onApproveBatch={onApproveBatch}
-              onReassign={onReassign}
-              onSetAdhoc={onSetAdhoc}
-            />
-          ))}
-        </div>
-      )}
-    </section>
-  )
-}
-
-function EmployeeApprovalGroup({
-  employee,
-  entries,
-  clients,
-  checklists,
-  reassignTargets,
-  knownEmployees,
-  onApprove,
-  onReject,
-  onApproveBatch,
-  onReassign,
-  onSetAdhoc,
-}: {
-  employee: Employee
-  entries: TimeEntry[]
-  clients: Client[]
-  checklists: Checklist[]
-  reassignTargets: Employee[]
-  knownEmployees: Employee[]
-  onApprove: (entryId: string) => Promise<void>
-  onReject: (entryId: string, note: string) => Promise<void>
-  onApproveBatch: (entryIds: string[]) => Promise<void>
-  onReassign: (entryId: string, employeeId: string) => Promise<void>
-  /** Owner backstop: add or remove the ad hoc flag during review. */
-  onSetAdhoc: (entryId: string, isAdhoc: boolean) => Promise<void>
-}) {
-  const [busy, setBusy] = useState(false)
-  const pendingIds = entries
-    .filter((entry) => entry.approvalStatus === 'pending')
-    .map((entry) => entry.id)
-
-  return (
-    <div className="approval-group">
-      <div className="approval-group-header">
-        <strong>{employee.name}</strong>
-        {pendingIds.length > 0 ? (
-          <button
-            type="button"
-            className="ghost-action"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              try {
-                await onApproveBatch(pendingIds)
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
-            <CheckCircle2 size={14} />
-            Approve all ({pendingIds.length})
-          </button>
-        ) : null}
-      </div>
-      <div className="approval-rows">
-        {entries.map((entry) => (
-          <ApprovalRow
-            key={entry.id}
-            entry={entry}
-            clientLabel={
-              entry.isAdministrative ? 'Administrative' : clientName(clients, entry.clientId)
-            }
-            taskLabel={taskTitleFor(checklists, entry)}
-            reassignTargets={reassignTargets}
-            knownEmployees={knownEmployees}
-            onApprove={onApprove}
-            onReject={onReject}
-            onReassign={onReassign}
-            onSetAdhoc={onSetAdhoc}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function ApprovalRow({
-  entry,
-  clientLabel,
-  taskLabel,
-  reassignTargets,
-  knownEmployees,
-  onApprove,
-  onReject,
-  onReassign,
-  onSetAdhoc,
-}: {
-  entry: TimeEntry
-  clientLabel: string
-  taskLabel: string
-  reassignTargets: Employee[]
-  knownEmployees: Employee[]
-  onApprove: (entryId: string) => Promise<void>
-  onReject: (entryId: string, note: string) => Promise<void>
-  onReassign: (entryId: string, employeeId: string) => Promise<void>
-  /** Owner backstop: add or remove the ad hoc flag during review. */
-  onSetAdhoc: (entryId: string, isAdhoc: boolean) => Promise<void>
-}) {
-  // The dropdown must SHOW the entry's actual current person — even a former/
-  // inactive teammate (e.g. a leftover seed employee) who isn't a valid
-  // reassignment target — so that picking an active member is a real change
-  // that fires onChange. Targets stay active-only.
-  const reassignOptions = reassignTargets.some((e) => e.id === entry.employeeId)
-    ? reassignTargets
-    : [
-        knownEmployees.find((e) => e.id === entry.employeeId) ?? {
-          id: entry.employeeId,
-          name: 'Unknown (former)',
-          role: 'Bookkeeper' as const,
-        },
-        ...reassignTargets,
-      ]
-  const [rejecting, setRejecting] = useState(false)
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  const handleReassign = async (employeeId: string) => {
-    if (!employeeId || employeeId === entry.employeeId) return
-    setBusy(true)
-    setError('')
-    try {
-      await onReassign(entry.id, employeeId)
-    } catch {
-      setError('Could not reassign this entry.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleApprove = async () => {
-    setBusy(true)
-    setError('')
-    try {
-      await onApprove(entry.id)
-    } catch {
-      setError('Could not approve this entry.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleAdhoc = async (next: boolean) => {
-    setBusy(true)
-    setError('')
-    try {
-      await onSetAdhoc(entry.id, next)
-    } catch {
-      // Deliberately not "the month may be locked": owners are exempt from the
-      // lock check, and this control only exists on the owner-only review page.
-      setError('Could not change the ad hoc flag.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleReject = async () => {
-    if (!note.trim()) {
-      setError('A rejection note is required.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      await onReject(entry.id, note.trim())
-      setRejecting(false)
-      setNote('')
-    } catch {
-      setError('Could not reject this entry.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <article className="approval-row">
-      <div className="approval-row-main">
-        <div className="approval-row-facts">
-          <strong>{clientLabel}</strong>
-          <span>{entry.description}</span>
-          <small>
-            {entry.date} · {taskLabel} · {formatHoursMinutes(entry.minutes)} ·{' '}
-            {entry.billable ? 'Billable' : 'Internal'}
-          </small>
-          {(() => {
-            const sessions = effectiveSessions(entry)
-            return sessions.length > 0 ? (
-              <div className="approval-sessions">
-                {sessions.map((session, index) => (
-                  <small className="approval-audit-times" key={`${session.startAt}-${index}`}>
-                    {sessions.length > 1 ? `Session ${index + 1}: ` : ''}
-                    {formatAuditStamp(session.startAt)} → {formatAuditStamp(session.endAt)} ·{' '}
-                    {formatHoursMinutes(sessionMinutes(session))}
-                  </small>
-                ))}
-              </div>
-            ) : null
-          })()}
-          {entry.entryMethod === 'manual' ? (
-            <div className="approval-manual-note">
-              <strong>Manual entry</strong>
-              <span>
-                {entry.manualReason
-                  ? `Reason: ${entry.manualReason}`
-                  : 'No reason was provided.'}
-              </span>
-            </div>
-          ) : null}
-          {entry.approvalStatus === 'rejected' && entry.approvalNote ? (
-            <small className="entry-reject-note">Rejected: {entry.approvalNote}</small>
-          ) : null}
-          {/* The owner's backstop on ad hoc. Saves on the spot rather than
-              waiting for an Approve, because this decides how the time BILLS and
-              the invoice run reads it straight from the entry. Administrative
-              time has no client to be outside the scope of, so it has no flag. */}
-          {!entry.isAdministrative ? (
-            <label className="check-row approval-adhoc-toggle">
-              <input
-                type="checkbox"
-                checked={Boolean(entry.isAdhoc)}
-                disabled={busy}
-                onChange={(event) => void handleAdhoc(event.target.checked)}
-              />
-              <span>Ad hoc (outside scoped work)</span>
-            </label>
-          ) : null}
-        </div>
-        <div className="approval-row-pills">
-          {entry.entryMethod === 'manual' ? (
-            <span className="manual-badge">Manual</span>
-          ) : null}
-          {/* A timer entry whose clock times were edited after the timer ran.
-              Deliberately NOT the Manual badge's look: a manual entry is an
-              exception with a required reason; an edit is an ordinary thing. */}
-          {howLogged(entry, clockSpansOf(entry)) === 'timer_edited' ? (
-            <span className="clock-edited-chip" title={CLOCK_TIMES_EDITED_TITLE}>
-              {CLOCK_TIMES_EDITED_CHIP}
-            </span>
-          ) : null}
-          {entry.isAdhoc ? <span className="adhoc-chip">Ad hoc</span> : null}
-          <span className={`time-status-pill time-status-${entry.approvalStatus}`}>
-            {entry.approvalStatus === 'approved'
-              ? 'Approved'
-              : entry.approvalStatus === 'rejected'
-                ? 'Rejected'
-                : 'Pending'}
-          </span>
-        </div>
-      </div>
-
-      {entry.approvalStatus !== 'approved' ? (
-        <div className="approval-row-actions">
-          {rejecting ? (
-            <div className="approval-reject-form">
-              <input
-                className="input"
-                placeholder="Reason for rejection (required)"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-              />
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="secondary-action danger"
-                  disabled={busy}
-                  onClick={() => void handleReject()}
-                >
-                  Confirm reject
-                </button>
-                <button
-                  type="button"
-                  className="secondary-action"
-                  disabled={busy}
-                  onClick={() => {
-                    setRejecting(false)
-                    setNote('')
-                    setError('')
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {entry.approvalStatus === 'pending' ? (
-                <button
-                  type="button"
-                  className="ghost-action"
-                  disabled={busy}
-                  onClick={() => void handleApprove()}
-                >
-                  <CheckCircle2 size={14} />
-                  Approve
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="ghost-action danger"
-                disabled={busy}
-                onClick={() => setRejecting(true)}
-              >
-                <XCircle size={14} />
-                Reject
-              </button>
-            </>
-          )}
-        </div>
-      ) : null}
-      <label className="approval-reassign">
-        <span>Logged by</span>
-        <select
-          className="input"
-          value={entry.employeeId}
-          disabled={busy}
-          onChange={(event) => void handleReassign(event.target.value)}
-        >
-          {reassignOptions.map((employee) => (
-            <option key={employee.id} value={employee.id}>
-              {employee.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {error ? <small className="auth-error">{error}</small> : null}
-    </article>
   )
 }
 
