@@ -345,6 +345,8 @@ Header actions: **Accept** marks the proposal Won, drafts its engagement letter 
 
 ## Clients (owner manages; staff see assigned)
 
+- **Scope** on a client record is owner-only. It shows current client billing settings separately from the linked accepted proposals and signed engagements that record past scope. Open a source to see its full terms, or check Signed documents for separately filed records. An empty history means there is no linked evidence, and manual Client settings changes may have no history. **Start a draft requote** opens a new proposal linked to the same client. Existing draft proposals are listed on Scope.
+
 - Client list: contact, billing type (Hourly / Monthly subscription / Annual), rate, assigned team, plans/services. The assigned team shown comes from one stored field.
 - Add client: owner header **+** opens name/contact, billing type, monthly/annual fee, informational estimated role hours, assigned team, other contacts and plans/services. Hourly pricing uses effective client agreements or team rates. Assigned staff see the client immediately. After save, **Open their checklist now?** opens its checklist/notes. Contacts and Plans also use header + modals; title/+ /search remain pinned.
 - **Primary contact:** choose an existing contact or **+ Add a new contact** (name/email/phone). Saving creates and links the contact immediately; an exact name/email match (case/spacing ignored) reuses it. The primary is first in the linked list; remaining chips are **Other contacts**. Archived contacts stay hidden. Add client requires name, primary contact and assigned staff.

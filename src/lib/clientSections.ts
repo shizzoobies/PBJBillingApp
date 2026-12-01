@@ -28,15 +28,16 @@
 import type { Checklist, TimeEntry } from './types'
 import { deriveChecklistStatus } from './utils'
 
-export type ClientSection = 'overview' | 'billing' | 'checklists' | 'time'
+export type ClientSection = 'overview' | 'billing' | 'scope' | 'checklists' | 'time'
 
 /** Tab order. Overview is first, and is the default. */
-export const CLIENT_SECTION_KEYS: ClientSection[] = ['overview', 'billing', 'checklists', 'time']
+export const CLIENT_SECTION_KEYS: ClientSection[] = ['overview', 'billing', 'scope', 'checklists', 'time']
 
 /** Anchor id rendered on each tab panel, so `#client-tab-time` works as a link. */
 export const CLIENT_SECTION_ANCHORS: Record<ClientSection, string> = {
   overview: 'client-tab-overview',
   billing: 'client-tab-billing',
+  scope: 'client-tab-scope',
   checklists: 'client-tab-checklists',
   time: 'client-tab-time',
 }

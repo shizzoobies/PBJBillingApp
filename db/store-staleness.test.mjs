@@ -27700,11 +27700,12 @@ describe('proposals (file backend)', () => {
   })
 
   it('lists the most recently touched first', async () => {
-    const first = await store.createProposal({ prospect: { company: 'First' } })
-    const second = await store.createProposal({ prospect: { company: 'Second' } })
+    const first = await store.createProposal({ prospect: { company: 'First' }, clientId: 'client-a' })
+    const second = await store.createProposal({ prospect: { company: 'Second' }, clientId: 'client-b' })
     await new Promise((resolve) => setTimeout(resolve, 5))
     await store.updateProposal(first.id, { prospect: { company: 'First again' } })
     expect((await store.listProposals()).map((row) => row.id)).toEqual([first.id, second.id])
+    expect((await store.listProposals({ clientId: 'client-a' })).map((row) => row.id)).toEqual([first.id])
   })
 
   it('leaves messages off list rows — getProposal still carries the full transcript (file backend)', async () => {
@@ -28203,6 +28204,10 @@ describe('proposals (postgres branch)', () => {
     // for the one proposal on screen through getProposal (fix batch 3, item 5).
     expect(listSelect.text).not.toMatch(/\bmessages\b/)
     expect(listSelect.text).toMatch(/\bemail_log\b/)
+    await postgresStore(fake).listProposals({ clientId: 'client-a' })
+    const scoped = fake.matching(/from proposals where client_id = \$1/i)
+    expect(scoped).toHaveLength(1)
+    expect(scoped[0].params).toEqual(['client-a'])
 
     expect((await postgresStore(fake).getProposal('prop-1')).id).toBe('prop-1')
 

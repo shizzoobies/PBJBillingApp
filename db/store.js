@@ -14443,14 +14443,15 @@ export class AppDataStore {
   }
 
   /**
-   * Every proposal, most recently touched first. Owner-only at the endpoint.
+   * Proposals, most recently touched first, optionally linked to one client. Owner-only at the endpoint.
    * Rows leave `messages` out (see `PROPOSAL_LIST_COLUMNS`) — `mapProposal`
    * treats a missing column as no messages, same as a proposal with none.
    */
-  async listProposals() {
+  async listProposals({ clientId = null } = {}) {
     if (this.pool) {
       const { rows } = await this.pool.query(
-        `select ${PROPOSAL_LIST_COLUMNS} from proposals order by updated_at desc`,
+        `select ${PROPOSAL_LIST_COLUMNS} from proposals${clientId ? ' where client_id = $1' : ''} order by updated_at desc`,
+        clientId ? [clientId] : [],
       )
       return rows.map((row) => AppDataStore.mapProposalSafe(row)).filter(Boolean)
     }
@@ -14458,7 +14459,7 @@ export class AppDataStore {
     const list = Array.isArray(authState.proposals) ? authState.proposals : []
     return list
       .map(({ messages, ...row }) => AppDataStore.mapProposalSafe(row))
-      .filter(Boolean)
+      .filter((proposal) => proposal && (!clientId || proposal.clientId === clientId))
       .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
   }
 

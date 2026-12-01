@@ -14,6 +14,7 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ClientEngagementsCard } from '../components/ClientEngagementsCard'
+import { ClientScopeHistory } from '../components/ClientScopeHistory'
 import { ClientSignedDocuments } from '../components/ClientSignedDocuments'
 import { useAppContext } from '../AppContext'
 import { ChecklistCard, NewTaskForm } from './ChecklistsPage'
@@ -273,6 +274,7 @@ export function ClientDetailPage() {
   const tabs: Array<{ key: ClientSection; label: string; count?: number }> = [
     { key: 'overview', label: 'Overview' },
     ...(ownerMode ? [{ key: 'billing' as const, label: 'Billing' }] : []),
+    ...(ownerMode && !previewMode ? [{ key: 'scope' as const, label: 'Scope' }] : []),
     { key: 'checklists', label: 'Checklists', count: openChecklistCount },
     { key: 'time', label: 'Time', count: monthTime.entryCount },
   ]
@@ -674,6 +676,12 @@ export function ClientDetailPage() {
               }
             />
           </CollapsibleSection>
+        </div>
+      ) : null}
+
+      {activeSection === 'scope' && ownerMode && !previewMode ? (
+        <div className="client-tab-panel" id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
+          <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} />
         </div>
       ) : null}
 

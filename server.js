@@ -15566,7 +15566,8 @@ const server = createServer(async (request, response) => {
         sendJson(response, 403, { error: 'Only owners can see proposals' })
         return
       }
-      sendJson(response, 200, { proposals: await appDataStore.listProposals() })
+      const clientId = requestUrl.searchParams.get('clientId') || null
+      sendJson(response, 200, { proposals: await appDataStore.listProposals({ clientId }) }, { 'Cache-Control': 'no-store' })
       return
     }
 

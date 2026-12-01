@@ -10,7 +10,7 @@ import {
 } from '../lib/clientSections'
 import type { Checklist, TimeEntry } from '../lib/types'
 
-/** What a bookkeeper gets: every tab except Billing. */
+/** The tabs a bookkeeper can access. */
 const STAFF_TABS: ClientSection[] = ['overview', 'checklists', 'time']
 
 describe('resolveClientSection', () => {
@@ -23,6 +23,7 @@ describe('resolveClientSection', () => {
   it('follows an explicit ?tab=', () => {
     expect(resolveClientSection({ tabParam: 'time' })).toBe('time')
     expect(resolveClientSection({ tabParam: 'billing' })).toBe('billing')
+    expect(resolveClientSection({ tabParam: 'scope' })).toBe('scope')
     expect(resolveClientSection({ tabParam: 'checklists' })).toBe('checklists')
   })
 
@@ -34,6 +35,7 @@ describe('resolveClientSection', () => {
   it('sends staff to Overview instead of the Billing tab they do not have', () => {
     // A ?tab=billing link forwarded to a bookkeeper must not open an empty tab.
     expect(resolveClientSection({ tabParam: 'billing', available: STAFF_TABS })).toBe('overview')
+    expect(resolveClientSection({ tabParam: 'scope', available: STAFF_TABS })).toBe('overview')
     expect(
       resolveClientSection({ hash: '#client-section-invoice', available: STAFF_TABS }),
     ).toBe('overview')
@@ -66,7 +68,7 @@ describe('resolveClientSection', () => {
   })
 
   it('maps every legacy anchor and every tab to something real', () => {
-    expect(CLIENT_SECTION_KEYS).toEqual(['overview', 'billing', 'checklists', 'time'])
+    expect(CLIENT_SECTION_KEYS).toEqual(['overview', 'billing', 'scope', 'checklists', 'time'])
     for (const key of CLIENT_SECTION_KEYS) {
       expect(CLIENT_SECTION_ANCHORS[key]).toBeTruthy()
     }

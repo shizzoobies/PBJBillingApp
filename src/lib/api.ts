@@ -1127,10 +1127,11 @@ const proposalJson = (method: string, body: unknown): RequestInit => ({
 const proposalPath = (id: string, action = '') =>
   `/api/proposals/${encodeURIComponent(id)}${action ? `/${action}` : ''}`
 
-/** Owner-only: every proposal, most recently touched first. */
-export async function listProposalsRequest(): Promise<Proposal[]> {
+/** Owner-only: proposals most recently touched first, optionally for one client. */
+export async function listProposalsRequest(clientId?: string): Promise<Proposal[]> {
+  const query = clientId ? `?clientId=${encodeURIComponent(clientId)}` : ''
   const body = await proposalRequest<{ proposals?: Proposal[] }>(
-    '/api/proposals',
+    `/api/proposals${query}`,
     {},
     'Failed to load proposals',
   )

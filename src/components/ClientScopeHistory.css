@@ -1,0 +1,76 @@
+.client-scope,
+.client-scope-panel,
+.client-scope-record {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.client-scope > .section-heading {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.client-scope-panel :is(h3, h4, p, dl, ul) {
+  margin: 0;
+}
+
+.client-scope-record {
+  align-content: start;
+}
+
+.client-scope a {
+  color: var(--berry);
+  text-underline-offset: 0.16em;
+}
+
+.client-scope-columns {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 900px) {
+  .client-scope-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.client-scope :is(.client-scope-record, dd, a) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.client-scope :is(.client-scope-lines, .client-scope-history) {
+  padding: 0;
+  list-style: none;
+}
+
+.client-scope-lines > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.3rem;
+}
+
+.client-scope-lines > li > span:last-child {
+  white-space: nowrap;
+}
+
+.client-scope-history > li + li {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border, #d9e1e8);
+}
+
+.client-scope-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.75rem 1rem;
+}
+
+.client-scope-terms dt {
+  font-weight: 600;
+}
+
+.client-scope-terms dd {
+  margin: 0.2rem 0 0;
+}
