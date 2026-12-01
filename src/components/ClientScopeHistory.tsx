@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { billingPeriodSentence } from '../../lib/billing-period.js'
 import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
-import { currency, getBillingPeriodLabel, localDateOnly, MONTH_NAMES } from '../lib/utils'
+import { currency, getBillingPeriodLabel, localDateOnly, MONTH_NAMES, normalizeBillingMonth } from '../lib/utils'
 import './ClientScopeHistory.css'
 
 type ScopeHistory = { proposals: Proposal[]; engagements: Engagement[]; unreadProposalIds: Set<string> }
@@ -172,24 +172,37 @@ function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
 function CurrentSettings({ client, plans }: { client: Client; plans: SubscriptionPlan[] }) {
   const planIds = client.planIds?.length ? client.planIds : client.planId ? [client.planId] : []
   const names = planIds.map((id) => plans.find((plan) => plan.id === id)?.name ?? 'Unavailable service')
-  const billing = client.billingMode === 'subscription'
-    ? `${currency.format(client.monthlyRate ?? client.customMonthlyFee ?? 0)} monthly`
-    : client.billingMode === 'annual'
-      ? `${currency.format(client.annualRate ?? 0)} annually in ${MONTH_NAMES[(client.annualBillingMonth ?? 1) - 1] ?? MONTH_NAMES[0]}`
-      : client.hourlyRatePeriod ? `Hourly at ${getBillingPeriodLabel(client.hourlyRatePeriod)} rates` : 'Hourly at current rates'
+  const isMonthly = client.billingMode === 'subscription'
+  const isAnnual = client.billingMode === 'annual'
+  const isHourly = client.billingMode === 'hourly'
+  let billing = 'Hourly'
+  if (isMonthly) {
+    billing = client.monthlyRate == null ? 'Monthly rate not set' : `${currency.format(client.monthlyRate)} monthly`
+  } else if (isAnnual) {
+    billing = client.annualRate == null ? 'Annual fee not set' : `${currency.format(client.annualRate)} annually`
+  }
   return (
     <section className="panel client-scope-panel">
       <h3>Current client settings</h3>
       <dl className="client-scope-terms">
         <div><dt>Plans and services</dt><dd>{names.length ? names.join(', ') : 'None selected'}</dd></div>
         <div><dt>Billing</dt><dd>{billing}</dd></div>
-        {client.monthlyServiceTier && client.billingMode === 'subscription' ? <div><dt>Service tier</dt><dd>{client.monthlyServiceTier}</dd></div> : null}
+        {isAnnual ? <div><dt>Billing month</dt><dd>{MONTH_NAMES[normalizeBillingMonth(client.annualBillingMonth)]}</dd></div> : null}
+        {isMonthly || isAnnual ? <div><dt>Service package</dt><dd>{client.monthlyServiceTier || 'Generic (no package)'}</dd></div> : null}
+        {isHourly ? (
+          <div>
+            <dt>Base hourly rates</dt>
+            <dd>{client.hourlyRatePeriod ? getBillingPeriodLabel(client.hourlyRatePeriod) : 'Current rates'}</dd>
+          </div>
+        ) : null}
         <div><dt>Payment terms</dt><dd>{client.paymentTerms || 'No custom terms set'}</dd></div>
-        {client.billingMode === 'subscription' && (client.billingPeriodMonths ?? 1) > 1 ? (
+        {isMonthly && !client.billToClientId && !client.isBillingMaster && (client.billingPeriodMonths ?? 1) > 1 ? (
           <div><dt>Invoice cadence</dt><dd>{billingPeriodSentence({ months: client.billingPeriodMonths, anchor: client.periodAnchorMonth, today: localDateOnly() })}</dd></div>
         ) : null}
       </dl>
-      <Link to="?tab=billing">Open billing settings</Link>
+      {isHourly
+        ? <Link to="?tab=billing#client-section-hourly-rates">View hourly rates, rate agreements, and rate month history</Link>
+        : <Link to="?tab=billing">Open billing settings</Link>}
     </section>
   )
 }
@@ -229,7 +242,7 @@ export function ClientScopeHistory({ client, plans }: { client: Client; plans: S
   return (
     <div className="client-scope">
       <div className="section-heading">
-        <h2>Scope and requote</h2>
+        <h2>Scope and requote for {client.name}</h2>
         <button type="button" className="primary-action" disabled={creating} onClick={startRequote}>
           {creating ? 'Starting draft…' : 'Start a draft requote'}
         </button>

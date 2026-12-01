@@ -284,6 +284,10 @@ export function ClientDetailPage() {
     hash: location.hash,
     available: tabs.map((tab) => tab.key),
   })
+  const showHourlyRates = activeSection === 'billing' && location.hash === '#client-section-hourly-rates'
+  useEffect(() => {
+    if (showHourlyRates) document.getElementById('client-section-hourly-rates')?.focus()
+  }, [showHourlyRates, clientId])
 
   // Always WRITE the param, even for Overview: the resolver reads the URL on
   // every render, so a tab click that left no trace would not survive one.
@@ -575,7 +579,7 @@ export function ClientDetailPage() {
             </CollapsibleSection>
           ) : null}
 
-          <CollapsibleSection id="client-section-billing" kicker="Billing" title="Rate and services" lockable>
+          <CollapsibleSection id="client-section-billing" kicker="Billing" title="Rate and services" lockable forceExpand={showHourlyRates}>
             <BillingSectionBody key={client.id} client={client} plans={data.plans} onCommit={commit} />
           </CollapsibleSection>
 
@@ -1469,7 +1473,7 @@ export function HourlyRatesField({ client }: { client: Client }) {
   }
 
   return (
-    <div className="field full-row">
+    <div className="field full-row" id="client-section-hourly-rates" tabIndex={-1}>
       <span>Hourly rates</span>
       <ClientRateAgreementForm key={client.id} clientId={client.id} employees={data.employees ?? []}
         agreements={shown.hourlyRateOverrides ?? []}

@@ -55,6 +55,7 @@ export const CLIENT_SECTION_LEGACY_ANCHORS: Record<string, ClientSection> = {
   'client-section-statements': 'overview',
   'client-section-notes': 'overview',
   'client-section-billing': 'billing',
+  'client-section-hourly-rates': 'billing',
   'client-section-plan-checklists': 'billing',
   'client-section-expenses': 'billing',
   'client-section-invoice': 'billing',

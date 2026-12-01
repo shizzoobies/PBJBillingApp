@@ -29,11 +29,11 @@ function proposal(overrides: Partial<Proposal>): Proposal {
   }
 }
 
-function openScope() {
+function openScope(currentClient: Client = client) {
   return render(
     <MemoryRouter initialEntries={['/clients/client-example?tab=scope']}>
       <Routes>
-        <Route path="/clients/:clientId" element={<ClientScopeHistory client={client} plans={[plan]} />} />
+        <Route path="/clients/:clientId" element={<ClientScopeHistory client={currentClient} plans={[plan]} />} />
         <Route path="/proposals/draft-example" element={<h1>Draft editor</h1>} />
       </Routes>
     </MemoryRouter>,
@@ -49,6 +49,7 @@ describe('client scope history', () => {
 
   it('shows current settings even when this client has no linked evidence', async () => {
     openScope()
+    expect(screen.getByRole('heading', { name: 'Scope and requote for Example Studio' })).toBeVisible()
     expect(screen.getByText('Monthly bookkeeping')).toBeVisible()
     expect(screen.getByText('$275.00 monthly')).toBeVisible()
     expect(screen.getByText('Net 15')).toBeVisible()
@@ -56,6 +57,31 @@ describe('client scope history', () => {
     expect(screen.getByText('No signed original engagement is linked here.')).toBeVisible()
     expect(listProposalsRequest).toHaveBeenCalledWith(client.id)
     expect(listEngagementsRequest).toHaveBeenCalledWith({ clientId: client.id })
+  })
+
+  it.each([
+    [1, 'January', undefined, 'Annual fee not set'],
+    [12, 'December', 0, '$0.00 annually'],
+  ] as const)('shows annual billing month %i, service package, and the saved fee', (annualBillingMonth, month, annualRate, fee) => {
+    openScope({ ...client, billingMode: 'annual', annualBillingMonth, annualRate, monthlyServiceTier: 'The Classic' })
+    expect(screen.getByText(month, { exact: true })).toBeVisible()
+    expect(screen.getByText(fee, { exact: true })).toBeVisible()
+    expect(screen.getByText('The Classic', { exact: true })).toBeVisible()
+  })
+
+  it.each([
+    [undefined, 'Monthly rate not set'],
+    [0, '$0.00 monthly'],
+  ] as const)('distinguishes a missing monthly rate from a saved zero', (monthlyRate, label) => {
+    openScope({ ...client, monthlyRate })
+    expect(screen.getByText(label, { exact: true })).toBeVisible()
+  })
+
+  it('shows the base rate month and links to the saved hourly agreements and change history', () => {
+    openScope({ ...client, billingMode: 'hourly', hourlyRatePeriod: '2026-04' })
+    expect(screen.getByText('April 2026')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'View hourly rates, rate agreements, and rate month history' }))
+      .toHaveAttribute('href', '/clients/client-example?tab=billing#client-section-hourly-rates')
   })
 
   it('retains superseded signed evidence and separates later scope changes and drafts', async () => {

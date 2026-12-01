@@ -56,6 +56,7 @@ describe('resolveClientSection', () => {
     // These ids were the jump-nav targets before the page was tabbed; the panels
     // still carry them, but only inside their own tab.
     expect(resolveClientSection({ hash: '#client-section-invoice' })).toBe('billing')
+    expect(resolveClientSection({ hash: '#client-section-hourly-rates' })).toBe('billing')
     expect(resolveClientSection({ hash: '#client-section-recurring' })).toBe('checklists')
     expect(resolveClientSection({ hash: '#client-section-notes' })).toBe('overview')
     expect(resolveClientSection({ hash: '#client-section-plan-checklists' })).toBe('billing')
