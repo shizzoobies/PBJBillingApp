@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   approveConfirmText,
   approvedStatusText,
-  earlierWaitingWeekText,
   nobodyReadyText,
   notMarkedText,
   oldApprovalText,
@@ -141,7 +140,7 @@ describe('C3: the Weekly submissions record does not call a reopened week approv
   it('B7: every row links to Payroll review on ITS week, and the subtitle says where each thing is done', () => {
     renderRecord([submission({})], [])
     const link = screen.getByRole('link', { name: 'Open this week on Payroll review' })
-    expect(link.getAttribute('href')).toBe('/time-approvals?section=payroll&week=2026-11-08')
+    expect(link.getAttribute('href')).toBe('/time-approvals?section=payroll&week=2026-11-08&person=emp-1')
     const subtitle = screen.getByRole('region', { name: 'Weekly submissions' }).textContent ?? ''
     expect(subtitle).toContain('A record of who submitted which week. Weeks are approved and reopened on Payroll review; to send something back, send back the entry there.')
     expect(subtitle).toContain('To move an entry to another person, edit it on the Time page (reopen the week first if it is approved).')
@@ -241,12 +240,6 @@ describe('B1, B5, B7, B9', () => {
     const section = src('../components/PayrollReviewSection.tsx')
     expect(section).toContain('could not tell where their weeks stand; reload')
     expect(section).not.toContain('status could not be read; reload')
-  })
-  it('B7: an earlier week names the person and the count, and the link sets the Person filter too', () => {
-    expect(earlierWaitingWeekText('Nov 1', [{ name: 'Lisa', count: 2 }])).toBe('week of Nov 1 (Lisa: 2 entries)')
-    expect(earlierWaitingWeekText('Nov 1', [{ name: 'Lisa', count: 1 }, { name: 'Sam', count: 3 }])).toBe('week of Nov 1 (Lisa: 1 entry, Sam: 3 entries)')
-    const section = src('../components/PayrollReviewSection.tsx')
-    expect(section).toContain('setPerson(item.people.length === 1 && item.people[0].id ? item.people[0].id : EVERYONE)')
   })
   it('B9: changed after approval, and an entry gone from a PAID week', () => {
     expect(CHANGED_AFTER_APPROVAL_SENTENCE).toBe('This entry no longer matches what was approved for payroll. Reopen the week to look at it, or tell Alex.')

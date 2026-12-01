@@ -178,9 +178,8 @@ describe('the read-only fallback', () => {
 describe('the words at the top', () => {
   it('says what the tab does, that an OK is not an approval, and that removed time is not counted', async () => {
     const { section } = await renderReview(state())
-    expect(REVIEW_ACTIONS_TEXT).toBe(
-      "Review one person's week. On any entry you can OK it, send it back to be fixed, or deny and remove it (Undo is under Removed from payroll until the week is approved). When the Approve week button is not grey, press it. If it is grey, the note beside it says what to do first. That approves the week for payroll, tells the person, and stops anyone, you included, from changing its time until you reopen it with a reason. When both weeks of a pay period are approved and have ended, mark it paid under Paycheck totals. After that it can never be reopened.",
-    )
+    expect(REVIEW_ACTIONS_TEXT).toContain("use Approve week to lock the person's full week for payroll")
+    expect(REVIEW_ACTIONS_TEXT).toContain('Use Paycheck totals to mark the pay period paid')
     expect(within(section).getByText(OK_KEY_TEXT)).toBeInTheDocument()
     expect(OK_KEY_TEXT).toContain('It does not approve the entry or the week, and it changes no hours.')
     expect(within(section).getByText(OK_COVERS_TEXT)).toBeInTheDocument()

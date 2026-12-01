@@ -1,5 +1,6 @@
 import { sendEngagementForSignature, withdrawOpenSignatureRequests } from '../lib/engagement-esign.js'
 import { createHash } from 'node:crypto'
+import { PAYROLL_TEST_EMPLOYEE_IDS } from '../lib/payroll-review-notices.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -64692,5 +64693,64 @@ describe('Payroll approvals ship 3: Approve week and the week lock (featreq-2f5e
         ['adjustSplitGroup', 'approvePayrollWeek', 'createTimeEntry', 'createTimerEntryOnce', 'deleteTimeEntry', 'denyPayrollEntries', 'lockTimesheet', 'markPayrollPeriodPaid', 'reopenPayrollWeek', 'splitTimeEntry', 'undoPayrollDenial', 'updateTimeEntry'].sort(),
       )
     })
+  })
+})
+
+function payrollFixtureNotice(id, employeeId, event = 'time_entry_manual', readAt = null) {
+  return {
+    id, userId: 'owner', event, message: 'Fixture message', readAt,
+    createdAt: '2026-11-20T12:00:00Z',
+    link: '/time-approvals?section=payroll&week=2026-11-15',
+    payload: { employeeId, timeEntryId: 'time-' + id },
+  }
+}
+
+const payrollRealNotice = payrollFixtureNotice('real', 'staff')
+const payrollReadNotice = payrollFixtureNotice('read', 'staff', 'time_entry_manual', '2026-11-23T12:00:00Z')
+const payrollUnrelatedNotice = payrollFixtureNotice('task', PAYROLL_TEST_EMPLOYEE_IDS[0], 'task_assigned')
+const payrollLegacyNotice = payrollFixtureNotice('legacy', undefined)
+const payrollNoticeFixture = [
+  ...PAYROLL_TEST_EMPLOYEE_IDS.map((id) => payrollFixtureNotice('test-' + id, id)),
+  payrollRealNotice, payrollReadNotice, payrollUnrelatedNotice, payrollLegacyNotice, { ...payrollRealNotice, id: 'other-owner', userId: 'other-owner' },
+]
+
+describe('payroll test notifications', () => {
+  it('filters only test manual-time notices and their unread count on the file backend', async () => {
+    const store = new AppDataStore()
+    const previous = existsSync(localAuthPath) ? await readFile(localAuthPath, 'utf8') : null
+    onTestFinished(async () => {
+      if (previous === null) await rm(localAuthPath, { force: true })
+      else await writeFile(localAuthPath, previous)
+    })
+    const authState = previous === null ? {} : JSON.parse(previous)
+    authState.notifications = payrollNoticeFixture
+    await writeFile(localAuthPath, JSON.stringify(authState))
+    const entries = await store.listNotifications('owner', { unreadOnly: true })
+    expect(entries.map((entry) => entry.id).sort()).toEqual(['legacy', 'real', 'task'])
+    expect(entries.find((entry) => entry.id === payrollRealNotice.id).link)
+      .toBe('/time-approvals?section=payroll&week=2026-11-15&person=staff&entry=time-real')
+    expect(entries.find((entry) => entry.id === payrollUnrelatedNotice.id).link).toBe(payrollUnrelatedNotice.link)
+    expect(await store.unreadNotificationCount('owner')).toBe(3)
+    expect(JSON.parse(await readFile(localAuthPath, 'utf8')).notifications).toHaveLength(7)
+  })
+
+  it('applies the same event and exact ID predicate before limiting or counting in Postgres', async () => {
+    const store = new AppDataStore()
+    const query = vi.fn()
+    query.mockImplementation(async (sql, params) => {
+      expect(sql).toContain("event <> 'time_entry_manual' or coalesce(payload->>'employeeId', '') <> all($2::text[])")
+      expect(params.slice(0, 2)).toEqual(['owner', PAYROLL_TEST_EMPLOYEE_IDS])
+      if (sql.includes('count(*)')) return { rows: [{ count: 3 }] }
+      expect(sql).toContain('limit $3')
+      expect(params[2]).toBe(1)
+      return { rows: [{
+        id: payrollRealNotice.id, user_id: payrollRealNotice.userId, event: payrollRealNotice.event, message: payrollRealNotice.message,
+        link: payrollRealNotice.link, payload: payrollRealNotice.payload, read_at: payrollRealNotice.readAt, created_at: payrollRealNotice.createdAt,
+      }] }
+    })
+    store.pool = { query }
+    const entries = await store.listNotifications('owner', { limit: 1 })
+    expect(entries[0].link).toContain('person=staff&entry=time-real')
+    expect(await store.unreadNotificationCount('owner')).toBe(3)
   })
 })

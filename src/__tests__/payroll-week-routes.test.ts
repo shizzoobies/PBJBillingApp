@@ -293,10 +293,9 @@ describe('ship 3: the old approvals are retired and answer in words', () => {
     expect(reject).toContain('await sendTimeEntryBack({ entry, entryId, note, session, request })')
   })
 
-  it("a manual entry's notice says it is waiting on Payroll review, and the link still lands there", () => {
-    expect(server).toContain('is waiting on Payroll review')
-    // A readable day, and the link opens Payroll review ON THAT ENTRY'S WEEK.
+  it("a manual entry's notice identifies the week and links to the specific entry", () => {
+    expect(server).toContain('review their entry for the week of')
     expect(server).toContain('weekdayDayText(date)')
-    expect(server).toContain('/time-approvals?section=payroll&week=')
+    expect(server).toContain('payrollReviewLink(weekStart, employeeId, entry.id)')
   })
 })

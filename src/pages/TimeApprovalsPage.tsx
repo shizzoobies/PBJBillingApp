@@ -3,6 +3,9 @@ import { useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { PayrollReviewSection } from '../components/PayrollReviewSection'
+import { firmToday } from '../../lib/firm-time.js'
+import { isPayrollTestEmployee, payrollReviewLink } from '../../lib/payroll-review-notices.js'
+import { weeksToReview } from '../lib/payrollReviewQueue'
 import type { Employee, PayrollWeekLock, TimeEntry, WeeklySubmission } from '../lib/types'
 import { instantDayText } from '../../lib/payroll-week-approvals.js'
 import { oldApprovalText } from '../lib/payrollReviewText'
@@ -12,7 +15,6 @@ import {
   formatHoursMinutes,
   getBillingPeriodLabel,
   getWeekLabel,
-  localDateOnly,
   weekRangeOf,
 } from '../lib/utils'
 
@@ -54,7 +56,7 @@ export function TimeApprovalsPage() {
   // with the list under it would just be noise (the same trap the Checklists
   // tabs fell into).
   const [lockPeriod, setLockPeriod] = useState(() =>
-    previousPeriod(localDateOnly().slice(0, 7)),
+    previousPeriod(firmToday().slice(0, 7)),
   )
 
   // ---- Which section is open ---------------------------------------------
@@ -62,31 +64,34 @@ export function TimeApprovalsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
 
-  // The Weekly submissions tab counts the submitted weeks still waiting on
-  // Payroll review (approving a week there marks its submission approved).
-  // Timesheet locks counts the people whose finished month is not locked yet.
-  const sectionCounts: Record<'weekly' | 'locks', number> = useMemo(() => {
-    const weekly = (data.weeklySubmissions ?? []).filter(
-      (submission) => submission.status === 'pending',
-    ).length
-    // Only a month that has already ENDED can be locked, so a current/future
-    // month has nothing outstanding no matter how many people are unlocked.
-    const locks =
-      lockPeriod < localDateOnly().slice(0, 7)
-        ? data.employees.filter(
-            (employee) =>
-              !(data.timesheetLocks ?? []).some(
-                (lock) => lock.userId === employee.id && lock.period === lockPeriod,
-              ),
-          ).length
-        : 0
-    return { weekly, locks }
-  }, [data.weeklySubmissions, data.employees, data.timesheetLocks, lockPeriod])
+  const today = firmToday()
+  const employees = useMemo(
+    () => data.employees.filter((member) => !isPayrollTestEmployee(member.id)),
+    [data.employees],
+  )
+  const inactiveEmployees = useMemo(
+    () => (data.inactiveEmployees ?? []).filter((member) => !isPayrollTestEmployee(member.id)),
+    [data.inactiveEmployees],
+  )
+  const submissions = useMemo(
+    () => (data.weeklySubmissions ?? []).filter((submission) => !isPayrollTestEmployee(submission.userId)),
+    [data.weeklySubmissions],
+  )
+  const reviewWeeks = useMemo(() => weeksToReview({
+    employees: [...employees, ...inactiveEmployees],
+    entries: data.timeEntries,
+    submissions,
+    locks: data.payrollWeekLocks ?? [],
+    today,
+  }), [employees, inactiveEmployees, data.timeEntries, submissions, data.payrollWeekLocks, today])
 
-  // Entries waiting for approval: what the old Approval queue tab counted, now on the tab she has to click.
-  const waitingEntries = data.timeEntries.filter(
-    (entry) => entry.approvalStatus === 'pending' && (entry.clientId || entry.isAdministrative),
-  ).length
+  const unlockedPeople = lockPeriod < today.slice(0, 7)
+    ? employees.filter((employee) =>
+        !(data.timesheetLocks ?? []).some(
+          (lock) => lock.userId === employee.id && lock.period === lockPeriod,
+        ),
+      ).length
+    : 0
 
   const activeTab = activeApprovalTab(searchParams.get('section'), location.hash)
 
@@ -108,7 +113,9 @@ export function TimeApprovalsPage() {
   const payrollActive = showPayrollReview && activeTab === 'payroll'
   const activeSection = activeTab === 'payroll' ? 'weekly' : activeTab
 
-  const employees = data.employees
+  const requestedWeek = searchParams.get('week') ?? undefined
+  const requestedPerson = searchParams.get('person') ?? undefined
+  const requestedEntry = searchParams.get('entry') ?? undefined
 
   return (
     <section
@@ -119,7 +126,7 @@ export function TimeApprovalsPage() {
         <div>
           <h1>Time Approvals</h1>
           <p className="productivity-subtitle">
-            Review each week, approve it to lock it for payroll, mark the pay period paid, then lock each month once it is signed off.
+            Start with Weeks to review. Approve each person’s week on Payroll review, then mark the pay period paid once payroll is complete.
           </p>
         </div>
 
@@ -134,13 +141,13 @@ export function TimeApprovalsPage() {
               onClick={() => setSection('payroll')}
             >
               Payroll review
-              <span className="task-area-tab-count">{waitingEntries}</span>
+              <span className="task-area-tab-count" aria-label={`${reviewWeeks.length} weeks to review`}>{reviewWeeks.length}</span>
             </button>
           ) : null}
           {APPROVAL_TABS.map((tab) => {
             const isActive = !payrollActive && tab.key === activeSection
-            const count = sectionCounts[tab.key]
-            const classes = ['task-area-tab', isActive ? 'is-active' : '', count === 0 ? 'is-empty' : '']
+            const count = tab.key === 'locks' ? unlockedPeople : 0
+            const classes = ['task-area-tab', isActive ? 'is-active' : '', tab.key === 'locks' && count === 0 ? 'is-empty' : '']
               .filter(Boolean)
               .join(' ')
             return (
@@ -161,24 +168,55 @@ export function TimeApprovalsPage() {
       </header>
 
       {payrollActive ? (
-        <PayrollReviewSection
-          employees={data.employees}
-          inactiveEmployees={data.inactiveEmployees ?? []}
-          clients={data.clients}
-          checklists={data.checklists}
-          entries={data.timeEntries}
-          submissions={data.weeklySubmissions ?? []}
-          onEntryChange={applyPayrollEntryChange}
-          ownerId={sessionUser?.id ?? ''}
-          initialWeek={searchParams.get('week') ?? undefined}
-          ownerName={data.employees.find((member) => member.id === sessionUser?.id)?.name ?? sessionUser?.name ?? ''}
-        />
+        <>
+          <section className="panel payroll-review-inbox no-print" aria-label="Weeks to review">
+            <h2>Weeks to review</h2>
+            {reviewWeeks.length === 0 ? (
+              <p>No completed weeks are waiting for review.</p>
+            ) : (
+              <ul>
+                {reviewWeeks.map(({ employee, weekStart, pendingEntries, submitted, reopened }) => {
+                  const reasons = [
+                    reopened ? 'Reopened' : '',
+                    submitted ? 'Timesheet submitted' : '',
+                    pendingEntries > 0
+                      ? `${pendingEntries} pending ${pendingEntries === 1 ? 'entry' : 'entries'}`
+                      : '',
+                  ].filter(Boolean)
+                  return (
+                    <li key={employee.id + '/' + weekStart}>
+                      <Link to={payrollReviewLink(weekStart, employee.id)}>
+                        <strong>{employee.name}</strong> <span>{getWeekLabel(weekStart)}</span>
+                      </Link>
+                      <small>{reasons.join(' · ')}</small>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+          <PayrollReviewSection
+            key={location.key}
+            employees={employees}
+            inactiveEmployees={inactiveEmployees}
+            clients={data.clients}
+            checklists={data.checklists}
+            entries={data.timeEntries}
+            submissions={submissions}
+            onEntryChange={applyPayrollEntryChange}
+            ownerId={sessionUser?.id ?? ''}
+            initialWeek={requestedWeek}
+            initialPerson={requestedPerson}
+            initialEntry={requestedEntry}
+            ownerName={employees.find((member) => member.id === sessionUser?.id)?.name ?? sessionUser?.name ?? ''}
+          />
+        </>
       ) : null}
 
       {!payrollActive && activeSection === 'weekly' ? (
         <WeeklySubmissionsRecord
-          submissions={data.weeklySubmissions ?? []}
-          employees={data.employees}
+          submissions={submissions}
+          employees={[...employees, ...inactiveEmployees]}
           entries={data.timeEntries}
           payrollLocks={data.payrollWeekLocks ?? []}
           onOpenPayrollReview={() => setSection('payroll')}
@@ -270,7 +308,7 @@ function WeeklySubmissionsRecord({
                 <span className="checklist-meta-line">
                   {getWeekLabel(submission.weekStart)} · {formatHoursMinutes(minutes)} logged · submitted{' '}
                   {new Date(submission.submittedAt).toLocaleString()} · {statusOf(submission)} ·{' '}
-                  <Link to={`/time-approvals?section=payroll&week=${submission.weekStart}`}>Open this week on Payroll review</Link>
+                  <Link to={payrollReviewLink(submission.weekStart, submission.userId)}>Open this week on Payroll review</Link>
                 </span>
               </li>
             )
@@ -325,7 +363,7 @@ function MonthEndSection({
   // Month-end sign-off is only for a month that has ALREADY ENDED. Locking the
   // current (in-progress) or a future month would block everyone from tracking
   // time in it — so locking is disabled for those (unlocking always works).
-  const currentMonth = localDateOnly().slice(0, 7)
+  const currentMonth = firmToday().slice(0, 7)
   const canLockPeriod = period < currentMonth
 
   return (

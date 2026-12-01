@@ -86,6 +86,7 @@ import {
   weekRangeText,
 } from './lib/payroll-week-lock.js'
 import { addDaysIso, isRealDate, sundayOf } from './lib/payroll-week-checks.js'
+import { isPayrollTestEmployee, payrollReviewLink } from './lib/payroll-review-notices.js'
 import {
   allocateGroupMinutes,
   classifySplitTarget,
@@ -12106,7 +12107,8 @@ const server = createServer(async (request, response) => {
           )
 
           try {
-            const members = await appDataStore.getTeamMembers()
+            const weekStart = sundayOf(date)
+            const members = isPayrollTestEmployee(employeeId) ? [] : await appDataStore.getTeamMembers()
             const owners = members.filter((member) => member.role === 'owner')
             for (const owner of owners) {
               // The submitter, if an owner, does not notify themselves — but
@@ -12116,9 +12118,9 @@ const server = createServer(async (request, response) => {
                 timeEntryId: entry.id,
                 employeeId,
                 clientId,
-                message: `Manual time entry from ${employeeLabel} is waiting on Payroll review — ${clientLabel}, ${hoursLabel}h on ${weekdayDayText(date)}.`,
-                // Opens Payroll review ON THAT ENTRY'S WEEK.
-                link: `/time-approvals?section=payroll&week=${isRealDate(date) ? sundayOf(date) : ''}`,
+                subject: `Review manual time for ${employeeLabel} (${weekdayDayText(date)})`,
+                message: `${employeeLabel} logged ${hoursLabel}h by hand for ${clientLabel} on ${weekdayDayText(date)}. In Time Approvals, review their entry for the week of ${weekdayDayText(weekStart)}. Once the week ends, use Approve week to approve their entire week.`,
+                link: payrollReviewLink(weekStart, employeeId, entry.id),
                 appPublicUrl: getPublicAppUrl(request),
               })
             }

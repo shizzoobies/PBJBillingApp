@@ -204,11 +204,13 @@ describe('the routes use the one rule (read from server.js)', () => {
     const ownBranch = server.slice(start, otherwise)
     expect(ownBranch).toContain("'time_entry_manual_submitted'")
     expect(ownBranch).not.toContain('notify(')
-    // Everyone else's manual entry still pings the owners.
+    // Real staff manual entries still notify the owners with the exact entry.
     const rest = server.slice(otherwise, server.indexOf('[notify] time_entry_manual dispatch failed', otherwise))
     expect(rest).toContain("'time_entry_manual'")
-    // Payroll approvals ship 3: the Approval queue is gone, so the notice says where the entry waits.
-    expect(rest).toContain('is waiting on Payroll review')
+    expect(rest).toContain('isPayrollTestEmployee(employeeId) ? []')
+    expect(rest).toContain('const weekStart = sundayOf(date)')
+    expect(rest).toContain('payrollReviewLink(weekStart, employeeId, entry.id)')
+    expect(rest).toContain('use Approve week to approve their entire week')
   })
 
   it('the edit route decides the sign-off through approvalAfterEdit, with the entry’s owner before the edit', () => {

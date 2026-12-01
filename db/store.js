@@ -38,6 +38,7 @@ import {
   signatureFields,
 } from '../lib/payroll-week-approvals.js'
 import { addDaysIso, isRealDate, sundayOf } from '../lib/payroll-week-checks.js'
+import { isPayrollTestNotice, PAYROLL_TEST_EMPLOYEE_IDS, withPayrollReviewLink } from '../lib/payroll-review-notices.js'
 import {
   LOCKED_STATUSES,
   REOPEN_NOT_APPROVED_MESSAGE,
@@ -38039,8 +38040,9 @@ export class AppDataStore {
     const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50))
 
     if (this.pool) {
-      const params = [userId]
-      let where = `where user_id = $1`
+      const params = [userId, PAYROLL_TEST_EMPLOYEE_IDS]
+      let where = `where user_id = $1
+        and (event <> 'time_entry_manual' or coalesce(payload->>'employeeId', '') <> all($2::text[]))`
       if (unreadOnly) {
         where += ` and read_at is null`
       }
@@ -38053,7 +38055,7 @@ export class AppDataStore {
          limit $${params.length}`,
         params,
       )
-      return result.rows.map((row) => ({
+      return result.rows.map((row) => withPayrollReviewLink({
         id: row.id,
         userId: row.user_id,
         event: row.event,
@@ -38068,10 +38070,12 @@ export class AppDataStore {
     const authState = await readJson(localAuthPath)
     return (authState.notifications ?? [])
       .filter((entry) => entry.userId === userId)
+      .filter((entry) => !isPayrollTestNotice(entry))
       .filter((entry) => (unreadOnly ? !entry.readAt : true))
       .slice()
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
       .slice(0, safeLimit)
+      .map(withPayrollReviewLink)
   }
 
   async markNotificationRead(notificationId, userId) {
@@ -38142,14 +38146,16 @@ export class AppDataStore {
     if (!userId) return 0
     if (this.pool) {
       const result = await this.pool.query(
-        `select count(*)::int as count from notifications where user_id = $1 and read_at is null`,
-        [userId],
+        `select count(*)::int as count from notifications
+         where user_id = $1 and read_at is null
+           and (event <> 'time_entry_manual' or coalesce(payload->>'employeeId', '') <> all($2::text[]))`,
+        [userId, PAYROLL_TEST_EMPLOYEE_IDS],
       )
       return result.rows[0]?.count ?? 0
     }
     const authState = await readJson(localAuthPath)
     return (authState.notifications ?? []).filter(
-      (entry) => entry.userId === userId && !entry.readAt,
+      (entry) => entry.userId === userId && !entry.readAt && !isPayrollTestNotice(entry),
     ).length
   }
 

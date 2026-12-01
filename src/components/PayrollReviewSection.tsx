@@ -12,7 +12,6 @@ import {
   findOverlaps,
   lastCompletedWeekStart,
   payPeriodOf,
-  sundayOf,
 } from '../../lib/payroll-week-checks.js'
 import { approveWeekHolds, holdsSentence } from '../../lib/payroll-week-holds.js'
 import { periodHasEnded, periodNotEndedMessage, periodPaidEligibility, weekNotEndedMessage, weekRangeText } from '../../lib/payroll-week-lock.js'
@@ -87,7 +86,6 @@ import {
   UNDO_ENDED_NOTE,
   UNDO_ENDED_PAID_NOTE,
   PAYCHECK_STATUS_UNREADABLE_TEXT,
-  earlierWaitingWeekText,
   nobodyReadyText,
   notMarkedText,
   oldApprovalText,
@@ -97,7 +95,6 @@ import {
   approvedLineText,
   markPersonPaidLabel,
   OWNERS_NOT_INCLUDED_PAY_TEXT,
-  earlierWaitingText,
   paidAllConfirmText,
   paidConfirmText,
   paidLineText,
@@ -398,6 +395,8 @@ export function PayrollReviewSection({
   ownerName = '',
   ownerId = '',
   initialWeek,
+  initialPerson,
+  initialEntry,
 }: {
   employees: Employee[]
   inactiveEmployees: Employee[]
@@ -426,11 +425,15 @@ export function PayrollReviewSection({
   ownerId?: string
   /** A Sunday (yyyy-mm-dd) the page should open on (a link from a notice); else the last full week. */
   initialWeek?: string
+  initialPerson?: string
+  initialEntry?: string
 }) {
   const [weekStart, setWeekStart] = useState(() =>
     initialWeek && isWeekStart(initialWeek) ? initialWeek : lastCompletedWeekStart(today),
   )
-  const [person, setPerson] = useState<string>(EVERYONE)
+  const [personOverride, setPerson] = useState<string>()
+  const sectionRef = useRef<HTMLElement>(null)
+  const lastLinkFocus = useRef<HTMLElement>(null)
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [showPaycheck, setShowPaycheck] = useState(false)
   const { billRateVersions, costRateVersions, status } = useRateVersions(true)
@@ -469,6 +472,7 @@ export function PayrollReviewSection({
   const period = payPeriodOf(weekStart)
   const roster = useMemo(() => [...employees, ...inactiveEmployees], [employees, inactiveEmployees])
   const rosterIds = useMemo(() => new Set(roster.map((member) => member.id)), [roster])
+  const person = personOverride ?? (initialPerson && rosterIds.has(initialPerson) ? initialPerson : EVERYONE)
   const isOwner = (member: Employee) => member.role === 'Owner'
 
   const pricing = useMemo(
@@ -487,6 +491,27 @@ export function PayrollReviewSection({
         typeof entry.date === 'string' && entry.date >= from && entry.date <= to && rosterIds.has(entry.employeeId),
     )
   const weekEntries = within(weekStart, weekEnd)
+  const linkedEntry = person === initialPerson && weekStart === initialWeek
+    ? weekEntries.find((entry) => entry.id === initialEntry && entry.employeeId === person)
+    : undefined
+  const linkedEntryId = linkedEntry?.id
+  const linkedWeekLoaded = serverWeek?.weekStart === weekStart
+  useEffect(() => {
+    if (!initialPerson || person !== initialPerson || weekStart !== initialWeek) return
+    // Week controls can appear above the entry when the server replies.
+    // Keep the linked row in view if the reader is still on it.
+    if (lastLinkFocus.current && document.activeElement !== lastLinkFocus.current) return
+    const section = sectionRef.current
+    const row = Array.from(section?.querySelectorAll<HTMLElement>('.payroll-review-entry') ?? [])
+      .find((element) => element.dataset.entryId === linkedEntryId)
+    const destination = row ?? section
+    lastLinkFocus.current = destination
+    destination?.focus({ preventScroll: true })
+    // The Flags column can be outside a narrow horizontal scroller.
+    const scrollTarget = row?.querySelector<HTMLElement>('.payroll-review-actions-toggle') ?? destination
+    scrollTarget?.scrollIntoView?.({ block: row ? 'center' : 'start', inline: 'nearest', behavior: 'instant' })
+  }, [initialPerson, initialWeek, linkedEntryId, linkedWeekLoaded, person, status, weekStart])
+
   const removedUserIds =
     serverWeek && serverWeek.weekStart === weekStart
       ? serverWeek.weeks.filter((row) => row.deniedEntries.length > 0).map((row) => row.userId)
@@ -766,27 +791,6 @@ export function PayrollReviewSection({
     return stampFormat.format(new Date(iso))
   }
   const sessionUserId = ownerId
-  // What the old Approval queue showed: entries in EARLIER weeks still waiting for approval, by week and person.
-  const earlierWaiting = (() => {
-    const byWeek = new Map<string, Map<string, number>>()
-    let total = 0
-    for (const entry of entries) {
-      if (entry.approvalStatus !== 'pending' || typeof entry.date !== 'string' || entry.date >= weekStart) continue
-      if (!rosterIds.has(entry.employeeId) || (entry.clientId === '' && !entry.isAdministrative)) continue
-      const sunday = sundayOf(entry.date)
-      const people = byWeek.get(sunday) ?? new Map<string, number>()
-      people.set(entry.employeeId, (people.get(entry.employeeId) ?? 0) + 1)
-      byWeek.set(sunday, people)
-      total += 1
-    }
-    const weeks = [...byWeek.entries()]
-      .sort((a, b) => b[0].localeCompare(a[0]))
-      .map(([sunday, people]) => ({
-        weekStart: sunday,
-        people: [...people.entries()].map(([id, count]) => ({ id, name: nameOfPerson(id) || 'Someone', count })),
-      }))
-    return { total, weeks }
-  })()
   const weekNotEnded = addDaysIso(weekStart, 7) > today
   const firstOf = (name?: string) => (name ? firstNameOf(name) : '')
   /** What Approve week, Reopen and the approved line say for one person's week (null on the read-only screen). */
@@ -976,7 +980,7 @@ export function PayrollReviewSection({
   const periodLabel = `Week ${period.weekNumber} of pay period ${fmtDay(period.start)} – ${fmtDay(period.end)}`
 
   return (
-    <section className="panel payroll-review" id="payroll-review" aria-label="Payroll review">
+    <section ref={sectionRef} tabIndex={-1} className="panel payroll-review" id="payroll-review" aria-label="Payroll review">
       <PrintHeader title="Payroll review" subtitle={`${selectedName} · ${weekLabel}`} />
       <div className="section-heading">
         <div>
@@ -989,6 +993,9 @@ export function PayrollReviewSection({
       </div>
 
       <p className="payroll-review-purpose no-print">{live ? REVIEW_ACTIONS_TEXT : REVIEW_ONLY_TEXT}</p>
+      {initialEntry && person === initialPerson && weekStart === initialWeek && !linkedEntryId ? (
+        <p className="report-caption no-print">This entry is no longer in the person’s week shown here.</p>
+      ) : null}
       {serverWeek && serverWeek.weekStart === weekStart && serverWeek.actions?.deny && !serverWeek.actions.approve ? (
         <p className="payroll-review-rates is-error no-print">{PAYROLL_UPDATING_TEXT}</p>
       ) : null}
@@ -1123,31 +1130,6 @@ export function PayrollReviewSection({
             setReloadKey((key) => key + 1)
           }}
         />
-      ) : null}
-
-      {live && earlierWaiting.total > 0 ? (
-        <p className="payroll-review-earlier no-print" data-earlier-waiting="true">
-          {earlierWaitingText(earlierWaiting.total)}{' '}
-          {earlierWaiting.weeks.map((item, index) => (
-            <Fragment key={item.weekStart}>
-              {index > 0 ? ', ' : ''}
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => {
-                  // The week AND a Person filter that shows those entries (the one person, else Everyone).
-                  setWeekStart(item.weekStart)
-                  setPerson(item.people.length === 1 && item.people[0].id ? item.people[0].id : EVERYONE)
-                }}
-              >
-                {earlierWaitingWeekText(
-                  fmtDay(item.weekStart),
-                  item.people.map((entry) => ({ name: firstNameOf(entry.name), count: entry.count })),
-                )}
-              </button>
-            </Fragment>
-          ))}
-        </p>
       ) : null}
 
       <ul className="payroll-review-status" aria-label="Who is in this week">
@@ -1615,7 +1597,7 @@ function EntryRows({
   const logged = row.logged === 'manual' ? '' : row.logged === 'timer_edited' ? 'Timer' : HOW_LOGGED_LABEL[row.logged]
   return (
     <tbody className="payroll-review-entry-group">
-      <tr className="payroll-review-entry" data-entry-id={row.id}>
+      <tr className="payroll-review-entry" data-entry-id={row.id} tabIndex={-1}>
         <td>
           {time}
           {blockNote ? <div className="payroll-review-block-note">{blockNote}</div> : null}

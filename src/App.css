@@ -15505,6 +15505,50 @@ details.invoice-run-sent ul,
   background: var(--soft);
 }
 
+.payroll-review-inbox {
+  display: grid;
+  gap: 8px;
+}
+
+.payroll-review-inbox h2,
+.payroll-review-inbox p,
+.payroll-review-inbox ul {
+  margin: 0;
+}
+
+.payroll-review-inbox ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 8px 14px;
+  list-style: none;
+  padding: 0;
+}
+
+.payroll-review-inbox li {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+
+.payroll-review-inbox a {
+  color: var(--plum);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.payroll-review-inbox small {
+  color: var(--muted);
+}
+
+.payroll-review-entry:focus {
+  outline: 2px solid var(--plum);
+  outline-offset: -2px;
+  scroll-margin-top: 90px;
+}
+
 .payroll-review-purpose {
   margin: 4px 0 10px;
 }

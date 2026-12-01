@@ -4,7 +4,7 @@ export const REVIEW_ONLY_TEXT =
   'Actions are not available right now, so nothing here approves or changes time. Reload in a moment. If this stays, tell Alex.'
 /** The notice once this tab can act (ships 2 and 3). */
 export const REVIEW_ACTIONS_TEXT =
-  "Review one person's week. On any entry you can OK it, send it back to be fixed, or deny and remove it (Undo is under Removed from payroll until the week is approved). When the Approve week button is not grey, press it. If it is grey, the note beside it says what to do first. That approves the week for payroll, tells the person, and stops anyone, you included, from changing its time until you reopen it with a reason. When both weeks of a pay period are approved and have ended, mark it paid under Paycheck totals. After that it can never be reopened."
+  "Review any flagged entries, then use Approve week to lock the person's full week for payroll. If Approve week is disabled, the note beside it tells you what needs to happen first. Use Paycheck totals to mark the pay period paid once payroll is complete."
 /** Under the "Needs a look" key, once she can act. */
 export const OK_KEY_TEXT =
   'OK, looked at: your note that you checked this entry. It does not approve the entry or the week, and it changes no hours.'
@@ -232,12 +232,4 @@ export function notMarkedText(reasons: string[]) {
 }
 export const PAYCHECK_STATUS_TEXT =
   'Mark paid becomes available for a person when both weeks of the pay period have ended and every week they worked is approved. A paid week can never be reopened or changed.'
-/** One earlier week in that line: "week of Nov 1 (Lisa: 2 entries)". */
-export function earlierWaitingWeekText(weekDay: string, people: Array<{ name: string; count: number }>) {
-  return `week of ${weekDay} (${people.map((item) => `${item.name}: ${item.count} ${item.count === 1 ? 'entry' : 'entries'}`).join(', ')})`
-}
-/** Earlier weeks with entries still waiting for approval (what the old queue showed). */
-export function earlierWaitingText(total: number) {
-  return `${total} ${total === 1 ? 'entry' : 'entries'} in earlier weeks ${total === 1 ? 'is' : 'are'} still waiting for approval:`
-}
 export const OWNERS_NOT_INCLUDED_PAY_TEXT = "Owners' own time is not included."
