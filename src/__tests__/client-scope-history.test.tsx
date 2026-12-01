@@ -3,11 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanProposalProspect } from '../../lib/proposal-pricing.js'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
-import { createProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
+import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
 
 vi.mock('../lib/api', () => ({
   createProposalRequest: vi.fn(),
+  getProposalRequest: vi.fn(),
   listEngagementsRequest: vi.fn(),
   listProposalsRequest: vi.fn(),
 }))
@@ -92,6 +93,48 @@ describe('client scope history', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(await screen.findByText('No initial accepted proposal is linked here.')).toBeVisible()
+  })
+
+  it('recovers a prospect proposal referenced by a signed agreement even without a direct client link', async () => {
+    vi.mocked(listEngagementsRequest).mockResolvedValue([
+      { id: 'original', kind: 'original', status: 'signed', signedAt: '2025-12-30',
+        subject: 'Original agreement', proposalId: 'accepted-prospect', figures: {} },
+      { id: 'draft', kind: 'superseding', status: 'draft', proposalId: 'draft-prospect', figures: {} },
+    ] as Engagement[])
+    vi.mocked(getProposalRequest).mockResolvedValue(proposal({
+      id: 'accepted-prospect', status: 'accepted', clientId: null, acceptedAt: '2025-12-15',
+    }))
+    openScope()
+    expect(await screen.findByRole('link', { name: 'Accepted proposal' })).toHaveAttribute('href', '/proposals/accepted-prospect')
+    expect(getProposalRequest).toHaveBeenCalledExactlyOnceWith('accepted-prospect')
+  })
+
+  it('excludes a referenced proposal that belongs to a different client', async () => {
+    vi.mocked(listEngagementsRequest).mockResolvedValue([
+      { id: 'original', kind: 'original', status: 'signed', signedAt: '2025-12-30',
+        subject: 'Original agreement', proposalId: 'accepted-other', figures: {} },
+    ] as Engagement[])
+    vi.mocked(getProposalRequest).mockResolvedValue(proposal({
+      id: 'accepted-other', status: 'accepted', clientId: 'client-other', acceptedAt: '2025-12-15',
+    }))
+    openScope()
+    expect(await screen.findByText('No initial accepted proposal is linked here.')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Accepted proposal' })).not.toBeInTheDocument()
+  })
+
+  it('preserves hand-priced flagged figures and identifies unpriced and retired selections', async () => {
+    vi.mocked(listEngagementsRequest).mockResolvedValue([
+      { id: 'original', kind: 'original', status: 'signed', signedAt: '2025-12-30',
+        subject: 'Original agreement', proposalId: null, figures: { lines: [
+          { name: 'Payroll', cadence: 'monthly', flag: 'needs-count', amount: 75 },
+          { name: 'Advisory', cadence: 'monthly', flag: 'no-rate', amount: 0 },
+          { name: 'Old reporting package', cadence: 'monthly', flag: 'retired', amount: 0 },
+        ] } },
+    ] as Engagement[])
+    openScope()
+    expect(await screen.findByText('$75.00')).toBeVisible()
+    expect(screen.getByText('Unpriced')).toBeVisible()
+    expect(screen.getByText('Retired')).toBeVisible()
   })
 
   it('starts a draft linked to the current client', async () => {

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { billingPeriodSentence } from '../../lib/billing-period.js'
-import { createProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
+import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
 import { currency, getBillingPeriodLabel, localDateOnly, MONTH_NAMES } from '../lib/utils'
 import './ClientScopeHistory.css'
 
-type ScopeHistory = { proposals: Proposal[]; engagements: Engagement[] }
+type ScopeHistory = { proposals: Proposal[]; engagements: Engagement[]; unreadProposalIds: Set<string> }
 type LoadState = { data: ScopeHistory } | { error: string } | null
 
 const fees = [
@@ -42,7 +42,7 @@ function SavedFigures({ lines, totals, paymentTerms }: {
           {lines.map((line, index) => (
             <li key={index}>
               <span>{line.name}{line.cadence ? <small> · {line.cadence}</small> : null}</span>
-              <span>{line.flag ? 'Unpriced' : currency.format(line.amount)}</span>
+              <span>{line.flag === 'retired' ? 'Retired' : line.flag && line.amount <= 0 ? 'Unpriced' : currency.format(line.amount)}</span>
             </li>
           ))}
         </ul>
@@ -81,11 +81,36 @@ function EngagementEvidence({ engagement }: { engagement: Engagement }) {
   )
 }
 
-function History({ proposals, engagements }: ScopeHistory) {
+function wasSigned(engagement: Engagement) {
+  return engagement.status === 'signed' || (engagement.status === 'superseded' && Boolean(engagement.signedAt))
+}
+
+async function loadScopeHistory(clientId: string): Promise<ScopeHistory> {
+  const [proposals, engagements] = await Promise.all([
+    listProposalsRequest(clientId), listEngagementsRequest({ clientId }),
+  ])
+  // An older letter can retain the link to a prospect proposal whose client was
+  // never backfilled. A signed letter for this client is the evidence for that link.
+  const listedIds = new Set(proposals.map((proposal) => proposal.id))
+  const missingIds = new Set(engagements.filter(wasSigned).flatMap(({ proposalId }) =>
+    proposalId && !listedIds.has(proposalId) ? [proposalId] : [],
+  ))
+  const unreadProposalIds = new Set<string>()
+  const recovered = await Promise.all([...missingIds].map(async (id) => {
+    try {
+      const proposal = await getProposalRequest(id)
+      return proposal.status === 'accepted' && (!proposal.clientId || proposal.clientId === clientId) ? proposal : null
+    } catch {
+      unreadProposalIds.add(id)
+      return null
+    }
+  }))
+  return { proposals: [...proposals, ...recovered.filter((proposal) => proposal !== null)], engagements, unreadProposalIds }
+}
+
+function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
   const accepted = byRecordedDate(proposals.filter((proposal) => proposal.status === 'accepted'), (proposal) => proposal.acceptedAt)
-  const signed = byRecordedDate(engagements.filter((engagement) =>
-    engagement.status === 'signed' || engagement.status === 'superseded' && Boolean(engagement.signedAt),
-  ), (engagement) => engagement.signedAt)
+  const signed = byRecordedDate(engagements.filter(wasSigned), (engagement) => engagement.signedAt)
   const original = signed.find((engagement) => engagement.kind === 'original')
   const initialProposal = original?.proposalId
     ? accepted.find((proposal) => proposal.id === original.proposalId)
@@ -107,10 +132,12 @@ function History({ proposals, engagements }: ScopeHistory) {
     <>
       <section className="panel client-scope-panel">
         <h3>Starting scope</h3>
-        <p className="muted-text">The earliest saved evidence may be incomplete. Earlier agreements may be in Signed documents or outside the app.</p>
+        <p className="muted-text">Open the linked records for the actual terms. Earlier agreements may be in Signed documents or outside the app.</p>
         <div className="client-scope-columns">
           {initialProposal ? <ProposalEvidence proposal={initialProposal} />
-            : <p className="muted-text">No initial accepted proposal is linked here.</p>}
+            : <p className="muted-text">{original?.proposalId && unreadProposalIds.has(original.proposalId)
+              ? 'The proposal referenced by the original engagement could not be read.'
+              : 'No initial accepted proposal is linked here.'}</p>}
           {original ? <EngagementEvidence engagement={original} />
             : <p className="muted-text">No signed original engagement is linked here.</p>}
         </div>
@@ -176,9 +203,9 @@ export function ClientScopeHistory({ client, plans }: { client: Client; plans: S
 
   useEffect(() => {
     let active = true
-    Promise.all([listProposalsRequest(client.id), listEngagementsRequest({ clientId: client.id })]).then(
-      ([proposals, engagements]) => {
-        if (active) setResult({ data: { proposals, engagements } })
+    loadScopeHistory(client.id).then(
+      (data) => {
+        if (active) setResult({ data })
       },
       () => {
         if (active) setResult({ error: 'Could not load the proposal and engagement history.' })
