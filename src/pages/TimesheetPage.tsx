@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { lockedLabel } from '../../lib/payroll-week-lock.js'
 import { useAppContext } from '../AppContext'
+import { ListSearch } from '../components/ListSearch'
 import { ReportPeriodControl } from '../components/ReportPeriodControl'
 import { SubmitTimesheetModal } from '../components/SubmitTimesheetModal'
 import {
@@ -57,6 +58,8 @@ export function TimesheetPage() {
   const checklists = data.checklists
 
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(activeEmployeeId)
+  const [selectedClientId, setSelectedClientId] = useState('')
+  const [clientQuery, setClientQuery] = useState('')
 
   // Owners pick whose timesheet to view; everyone else sees their own.
   const viewedEmployeeId = role === 'owner' ? selectedEmployeeId : activeEmployeeId
@@ -68,18 +71,38 @@ export function TimesheetPage() {
   // The Sun–Sat week the weekly workflow operates on (derived from the range).
   const weekStart = reportPeriod.from
 
+  const employeeEntries = useMemo(
+    () => visibleEntries.filter((entry) => entry.employeeId === viewedEmployeeId),
+    [visibleEntries, viewedEmployeeId],
+  )
+  // Keep historical clients available when the report period changes.
+  const clientOptions = useMemo(() => {
+    const clientIds = new Set(
+      employeeEntries.filter((entry) => !entry.isAdministrative).map((entry) => entry.clientId),
+    )
+    return clients
+      .filter((client) => clientIds.has(client.id))
+      .sort((left, right) => left.name.localeCompare(right.name))
+  }, [clients, employeeEntries])
+  const selectedClient = clientOptions.find((client) => client.id === selectedClientId)
+  const query = clientQuery.trim().toLowerCase()
+  const matchingClients = clientOptions.filter((client) => client.name.toLowerCase().includes(query))
+
+  const periodEntries = useMemo(
+    () => employeeEntries.filter((entry) => isInReportPeriod(entry.date, reportPeriod)),
+    [employeeEntries, reportPeriod],
+  )
   const days = useMemo(
-    () =>
-      timesheetDays(
-        visibleEntries.filter(
-          (entry) =>
-            entry.employeeId === viewedEmployeeId && isInReportPeriod(entry.date, reportPeriod),
-        ),
-      ),
-    [visibleEntries, viewedEmployeeId, reportPeriod],
+    () => timesheetDays(selectedClient
+      ? periodEntries.filter((entry) => !entry.isAdministrative && entry.clientId === selectedClient.id)
+      : periodEntries),
+    [periodEntries, selectedClient],
   )
 
   const rangeTotal = days.reduce((sum, day) => sum + day.total, 0)
+  const weekMinutes = selectedClient
+    ? periodEntries.reduce((sum, entry) => sum + entry.minutes, 0)
+    : rangeTotal
 
   const taskTitle = (entry: TimeEntry) => {
     if (entry.isAdministrative) return 'Administrative'
@@ -143,7 +166,11 @@ export function TimesheetPage() {
                 <select
                   className="input"
                   value={selectedEmployeeId}
-                  onChange={(event) => setSelectedEmployeeId(event.target.value)}
+                  onChange={(event) => {
+                    setSelectedEmployeeId(event.target.value)
+                    setSelectedClientId('')
+                    setClientQuery('')
+                  }}
                 >
                   {employees.map((employee) => (
                     <option key={employee.id} value={employee.id}>
@@ -153,8 +180,40 @@ export function TimesheetPage() {
                 </select>
               </label>
             ) : null}
-            <div className="timesheet-weektotal">
-              <span>{singleWeek ? 'Week total' : 'Total'}</span>
+            {clientOptions.length > 0 ? (
+              <div className="timesheet-client-filter">
+                <ListSearch
+                  value={clientQuery}
+                  onChange={setClientQuery}
+                  placeholder="Search clients"
+                  resultCount={matchingClients.length}
+                  total={clientOptions.length}
+                />
+                <label className="field timesheet-client-select">
+                  <span>Client</span>
+                  <select
+                    className="input"
+                    value={selectedClient?.id ?? ''}
+                    onChange={(event) => {
+                      setSelectedClientId(event.target.value)
+                      setClientQuery('')
+                    }}
+                  >
+                    <option value="">All clients</option>
+                    {selectedClient && !matchingClients.includes(selectedClient) ? (
+                      <option value={selectedClient.id}>{selectedClient.name}</option>
+                    ) : null}
+                    {matchingClients.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : null}
+            <div className="timesheet-weektotal" role="status">
+              <span>{selectedClient ? 'Client total' : singleWeek ? 'Week total' : 'Total'}</span>
               <strong>{formatHoursMinutes(rangeTotal)}</strong>
             </div>
           </div>
@@ -164,7 +223,8 @@ export function TimesheetPage() {
           <WeeklyTimesheetControls
             weekStart={weekStart}
             viewedEmployeeId={viewedEmployeeId}
-            weekMinutes={rangeTotal}
+            weekMinutes={weekMinutes}
+            clientFiltered={Boolean(selectedClient)}
           />
         ) : (
           <p className="timesheet-multiweek-hint">
@@ -175,7 +235,8 @@ export function TimesheetPage() {
 
         {days.length === 0 ? (
           <p className="empty-state">
-            No time logged for {employeeName(employees, viewedEmployeeId)} in this period.
+            No time logged for {employeeName(employees, viewedEmployeeId)}
+            {selectedClient ? ` on ${selectedClient.name}` : ''} in this period.
           </p>
         ) : (
           <div className="timesheet-days">
@@ -202,9 +263,11 @@ export function TimesheetPage() {
                             <span className="timesheet-desc">{segment.entry.description}</span>
                           ) : null}
                         </div>
-                        <span className="timesheet-time">{formatClock(segment.startAt)}</span>
-                        <span className="timesheet-arrow">→</span>
-                        <span className="timesheet-time">{formatClock(segment.endAt)}</span>
+                        <span className="timesheet-clock">
+                          <span className="timesheet-time">{formatClock(segment.startAt)}</span>
+                          <span className="timesheet-arrow">→</span>
+                          <span className="timesheet-time">{formatClock(segment.endAt)}</span>
+                        </span>
                         <span className="timesheet-dur">{formatHoursMinutes(segment.minutes)}</span>
                       </div>
                     )
@@ -235,10 +298,12 @@ function WeeklyTimesheetControls({
   weekStart,
   viewedEmployeeId,
   weekMinutes,
+  clientFiltered,
 }: {
   weekStart: string
   viewedEmployeeId: string
   weekMinutes: number
+  clientFiltered: boolean
 }) {
   const { data, role, activeEmployeeId, previewMode, submitWeeklyTimesheet } = useAppContext()
   const employees = data.employees
@@ -302,7 +367,9 @@ function WeeklyTimesheetControls({
   return (
     <div className="timesheet-week-controls">
       <div className="timesheet-week-status">
-        <span className="status-pill">{formatHoursMinutes(weekMinutes)} logged</span>
+        <span className="status-pill">
+          {formatHoursMinutes(weekMinutes)} logged{clientFiltered ? ' across the full week' : ''}
+        </span>
         {submission?.status === 'pending' ? (
           <span className="status-pill">Pending review</span>
         ) : null}

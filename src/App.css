@@ -7579,6 +7579,24 @@ h2 {
   min-width: 200px;
 }
 
+.timesheet-client-filter {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  max-width: 100%;
+}
+
+.timesheet-client-select {
+  min-width: 0;
+  width: min(220px, 100%);
+}
+
+.timesheet-client-filter .list-search {
+  margin-bottom: 0;
+  max-width: 100%;
+}
+
 .timesheet-weektotal {
   display: grid;
   gap: 2px;
@@ -7631,7 +7649,7 @@ h2 {
   border-bottom: 1px solid var(--line);
   display: grid;
   gap: 12px;
-  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   padding: 10px 14px;
 }
 
@@ -7666,6 +7684,11 @@ h2 {
   white-space: nowrap;
 }
 
+.timesheet-clock {
+  display: inline-flex;
+  gap: 12px;
+}
+
 .timesheet-time {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -7685,7 +7708,7 @@ h2 {
 
 @media (max-width: 640px) {
   .timesheet-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       'what dur'
       'times times';
@@ -7696,10 +7719,8 @@ h2 {
   .timesheet-dur {
     grid-area: dur;
   }
-  .timesheet-time,
-  .timesheet-arrow {
+  .timesheet-clock {
     grid-area: times;
-    display: inline;
   }
 }
 
