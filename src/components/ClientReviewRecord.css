@@ -1,0 +1,57 @@
+.client-review-record {
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.client-review-section {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  min-width: 0;
+}
+
+.client-review-section > .field {
+  width: 100%;
+}
+
+.client-review-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 0.75rem;
+}
+
+.client-review-history {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+  list-style: none;
+  padding: 0;
+}
+
+.client-review-history li {
+  display: grid;
+  gap: 0.25rem;
+  padding-block: 0.5rem;
+  border-top: 1px solid var(--border, #d9e1e8);
+}
+
+.client-review-history li > p {
+  white-space: pre-wrap;
+}
+
+.client-review-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.client-review-dialog::backdrop {
+  background: rgb(25 14 23 / 55%);
+}
+
+.client-review-dialog :is(h4, p) {
+  margin: 0;
+}

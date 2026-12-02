@@ -98,6 +98,9 @@ export function installFetchMock(options: FetchMockOptions): void {
     if (path.endsWith('/api/notifications/unread-count')) {
       return jsonResponse({ count: 0 })
     }
+    if (path.endsWith('/api/client-scope-reviews/due') && method === 'GET') {
+      return jsonResponse({ reviews: [] })
+    }
     // The Dashboard's saved arrangement: none saved (the default layout).
     if (path.endsWith('/api/me/dashboard-layout') && method === 'GET') {
       return jsonResponse({ layout: null })

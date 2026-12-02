@@ -14661,6 +14661,53 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    const dueScopeReviews = normalizedPath === '/api/client-scope-reviews/due'
+    const clientScopeReview = normalizedPath.match(/^\/api\/clients\/([^/]+)\/scope-review$/)
+    if (dueScopeReviews || clientScopeReview) {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || request.headers['x-preview-mode'] === '1' || isCrossSiteOrigin(request)) {
+        sendJson(response, 403, { error: 'Client scope reviews are private to owners.' })
+        return
+      }
+      const privateHeaders = { 'Cache-Control': 'no-store' }
+      if (request.method === 'GET') {
+        if (dueScopeReviews) {
+          sendJson(response, 200, { reviews: await appDataStore.listDueClientScopeReviews() }, privateHeaders)
+          return
+        }
+        const review = await appDataStore.getClientScopeReview(clientScopeReview[1])
+        if (!review) sendJson(response, 404, { error: 'Client not found.' }, privateHeaders)
+        else sendJson(response, 200, { review }, privateHeaders)
+        return
+      }
+      if (request.method !== 'POST' || !clientScopeReview) {
+        sendJson(response, 405, { error: 'Method not allowed.' }, { Allow: dueScopeReviews ? 'GET' : 'GET, POST' })
+        return
+      }
+      if (!isJsonContentType(request)) {
+        sendJson(response, 415, { error: 'application/json required' })
+        return
+      }
+      let input
+      try {
+        input = await readJsonBody(request)
+      } catch (error) {
+        if (error instanceof SyntaxError) sendJson(response, 400, { error: 'Invalid JSON.' })
+        else if (error?.statusCode === 413) sendJson(response, 413, { error: 'Request body too large.' })
+        else throw error
+        return
+      }
+      try {
+        const review = await appDataStore.saveClientScopeReview(clientScopeReview[1], input, session.user.id)
+        sendJson(response, 200, { review }, privateHeaders)
+      } catch (error) {
+        if (![400, 404, 409, 422].includes(error?.statusCode)) throw error
+        sendJson(response, error.statusCode, { error: error.message }, privateHeaders)
+      }
+      return
+    }
+
     // GET /api/clients/:id/esign - the NEWEST signature request of each of this client's letters in one call
     // (the client card's badges), never the signed bytes. The same visibility as the per-engagement list.
     const clientEsignListMatch = normalizedPath.match(/^\/api\/clients\/([^/]+)\/esign$/)

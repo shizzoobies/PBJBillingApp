@@ -29,6 +29,8 @@ Sidebar pages: those grouped in the next paragraph (Engagements, Letters and Upd
 
 ## Dashboard
 
+- **Annual scope reviews** on the owner dashboard lists active clients due for a year-end review. The first review opens in December after one full year of service, including the anniversary day for December starts. Open the client’s Scope tab. Under Private scope review, the initial service start comes from dated time entries, reimbursements or signed engagement letters. Owners can enter the actual service start for older clients, save a private review note, or complete the due year with an optional note. The dated history stays on that client’s Scope tab for owners. Completion clears the reminder for that year. The next annual review opens the following December. An unfinished review stays due after year end.
+
 - Alerts (at-a-glance cards): overdue tasks, due this week, stuck cases, unbilled hours. Each links to its page.
 - "Your queue": checklist items assigned to you that need action. Skipped tasks are left out of it, the task cards, Team overview counts, Watching, Cases in flight, Stuck cases and My cases.
 - Team overview (owner): each member's open/overdue counts, last active, link to their tasks.

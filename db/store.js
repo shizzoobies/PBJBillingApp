@@ -5,7 +5,7 @@ import { AdvancePaymentLedger, ADVANCE_PAYMENT_SCHEMA } from './advance-payments
 import { AdvancePaymentError, advanceRequest, advanceReceipt, stripeAdvanceReceipt, billingDefaults, billingDefaultsAt } from '../lib/advance-payments.js'
 import { stableStringify } from '../lib/stable-json.js'
 import { findAlreadyLoggedTimer } from '../lib/time-entry.js'
-import { mkdir, readFile, rename, writeFile as fsWriteFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile as fsWriteFile } from 'node:fs/promises'
 import { classifySplitTarget } from '../lib/group-allocation.js'
 import { rollUpItemDone } from '../lib/checklist-step-done.js'
 import {
@@ -64,6 +64,13 @@ import {
   preservedPlanCadence,
 } from '../lib/plan-cadence.js'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../lib/firm-time.js'
+import { validReviewDay } from '../lib/client-review-calendar.js'
+import {
+  applyClientScopeReviewAction,
+  clientScopeReviewDates,
+  ClientScopeReviewError,
+  parseClientScopeReviewAction,
+} from '../lib/client-review-history.js'
 import {
   CHECKLIST_INSTANCE_UNIQUE_INDEX,
   CHECKLIST_INSTANCE_UNIQUE_INDEX_V2,
@@ -306,6 +313,7 @@ const localDataPath = path.join(projectRoot, 'tmp', 'app-data.json')
 const localAuthPath = path.join(projectRoot, 'tmp', 'auth-state.json')
 const localFeatureRequestsPath = path.join(projectRoot, 'tmp', 'feature-requests.json')
 const localFeedbackLedgerPath = path.join(projectRoot, 'tmp', 'feedback-attachments.json')
+const localClientScopeReviewPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
 const localRateAgreementsPath = path.join(projectRoot, 'tmp', 'client-rate-agreements.json')
 const sessionTtlMs = 1000 * 60 * 60 * 24 * 7
 
@@ -6850,6 +6858,27 @@ export class AppDataStore {
 
   async initialize() {
     if (this.pool) {
+      await this.pool.query(`
+        create table if not exists client_scope_review_events (
+          sequence bigint generated always as identity,
+          id uuid not null,
+          client_id text not null,
+          kind text not null check (kind in ('start', 'note', 'complete')),
+          service_start date,
+          review_year integer,
+          note text not null check (char_length(note) <= 2000),
+          actor_id text not null,
+          created_at timestamptz not null,
+          primary key (client_id, id),
+          check ((kind = 'start') = (service_start is not null)),
+          check ((kind = 'complete') = (review_year is not null))
+        )
+      `)
+      await this.pool.query(`
+        create unique index if not exists client_scope_review_completed_year
+        on client_scope_review_events (client_id, review_year)
+        where kind = 'complete'
+      `)
       await this.pool.query(FEEDBACK_ATTACHMENT_SCHEMA)
       await this.pool.query(ADVANCE_PAYMENT_SCHEMA)
       await this.pool.query('create index if not exists advance_payment_client_idx on advance_payment_ledger (client_id, kind)')
@@ -30708,6 +30737,141 @@ export class AppDataStore {
       if (changed) await fsWriteFile(localAuthPath, JSON.stringify(authState, null, 2))
       return result
     })
+  }
+
+  async listDueClientScopeReviews(today = firmToday()) {
+    const candidates = await this.clientReviewCandidates()
+    const historyByClient = new Map()
+    let rows
+    if (this.pool) {
+      // The roster only needs dates and completion years.
+      const result = await this.pool.query(`
+        select client_id as "clientId", kind,
+          to_char(service_start, 'YYYY-MM-DD') as "serviceStart", review_year as year
+        from client_scope_review_events where kind in ('start', 'complete')
+        order by sequence desc
+      `)
+      rows = result.rows
+    } else {
+      rows = existsSync(localClientScopeReviewPath) ? await readJson(localClientScopeReviewPath) : []
+    }
+    for (const row of rows) {
+      if (row.kind === 'note') continue
+      if (!historyByClient.has(row.clientId)) historyByClient.set(row.clientId, [])
+      historyByClient.get(row.clientId).push(row)
+    }
+    return candidates.flatMap((client) => {
+      const { dueYear } = clientScopeReviewDates(client, historyByClient.get(client.id) ?? [], today)
+      return dueYear ? [{ clientId: client.id, name: client.name, year: dueYear }] : []
+    })
+  }
+
+  async _readClientScopeReviewEvents(clientId, runner) {
+    const { rows } = await runner.query(`
+      select id, kind, to_char(service_start, 'YYYY-MM-DD') as "serviceStart",
+        review_year as year, note, actor_id as "actorId", created_at as "createdAt"
+      from client_scope_review_events where client_id = $1 order by sequence desc
+    `, [clientId])
+    return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }))
+  }
+
+  async getClientScopeReview(clientId, today = firmToday()) {
+    if (!clientId) return null
+    const [client] = await this.clientReviewCandidates(clientId)
+    if (!client) return null
+    const history = this.pool
+      ? await this._readClientScopeReviewEvents(clientId, this.pool)
+      : (existsSync(localClientScopeReviewPath) ? await readJson(localClientScopeReviewPath) : [])
+          .filter((row) => row.clientId === clientId).map(({ clientId: _clientId, ...entry }) => entry)
+    return { ...clientScopeReviewDates(client, history, today), history }
+  }
+
+  async saveClientScopeReview(clientId, input, actorId, today = firmToday()) {
+    if (!clientId) throw new ClientScopeReviewError(404, 'Client not found.')
+    if (typeof actorId !== 'string' || !actorId.trim()) {
+      throw new ClientScopeReviewError(400, 'An acting team member is required.')
+    }
+    const action = parseClientScopeReviewAction(input, today)
+    const save = async (runner, rows) => {
+      const [client] = await this.clientReviewCandidates(clientId, runner)
+      if (!client) throw new ClientScopeReviewError(404, 'Client not found.')
+      const history = runner
+        ? await this._readClientScopeReviewEvents(clientId, runner)
+        : rows.filter((row) => row.clientId === clientId).map(({ clientId: _clientId, ...entry }) => entry)
+      const event = applyClientScopeReviewAction(client, history, action, actorId, today, nowIso())
+      if (event) {
+        if (runner) {
+          await runner.query(`
+            insert into client_scope_review_events
+              (id, client_id, kind, service_start, review_year, note, actor_id, created_at)
+            values ($1, $2, $3, $4, $5, $6, $7, $8)
+          `, [event.id, clientId, event.kind, event.serviceStart, event.year, event.note, event.actorId, event.createdAt])
+        } else {
+          const temporary = localClientScopeReviewPath + '.' + randomUUID() + '.tmp'
+          try {
+            await fsWriteFile(temporary, JSON.stringify([{ clientId, ...event }, ...rows]), { mode: 0o600 })
+            await rename(temporary, localClientScopeReviewPath)
+          } catch (err) {
+            await rm(temporary, { force: true }).catch(() => {})
+            throw err
+          }
+        }
+        history.unshift(event)
+      }
+      return { ...clientScopeReviewDates(client, history, today), history }
+    }
+
+    if (this.pool) {
+      return this._withTransaction(async (runner) => {
+        await runner.query('select pg_advisory_xact_lock(hashtext($1))', ['client_scope_review:' + clientId])
+        return save(runner)
+      })
+    }
+    return enqueueFileOperation(localClientScopeReviewPath, async () => {
+      const rows = existsSync(localClientScopeReviewPath) ? JSON.parse(await readFile(localClientScopeReviewPath, 'utf8')) : []
+      return save(null, rows)
+    })
+  }
+
+  /** Earliest evidence of service, using actual dates from work, expenses and signed letters. */
+  async clientReviewCandidates(clientId = null, runner = this.pool) {
+    if (runner) {
+      const { rows } = await runner.query(`
+        with service_days as (
+          select client_id, min(entry_date) as day from time_entries
+            where ($1::text is null or client_id = $1) group by client_id
+          union all
+          select client_id, min(date) from reimbursements
+            where ($1::text is null or client_id = $1) group by client_id
+          union all
+          select client_id, min((signed_at at time zone $2)::date) from engagements
+            where status in ('signed','superseded') and signed_at is not null
+              and ($1::text is null or client_id = $1) group by client_id
+        )
+        select c.id, c.name, c.lifecycle_stage as stage, to_char(min(s.day), 'YYYY-MM-DD') as first_day
+          from clients c left join service_days s on s.client_id = c.id
+          where ($1::text is null or c.id = $1)
+          group by c.id, c.name, c.lifecycle_stage order by c.name, c.id`, [clientId, firmTimeZone()])
+      return rows.map(({ id, name, stage, first_day }) => ({ id, name, stage, firstDay: first_day }))
+    }
+    const [data, { engagements }] = await Promise.all([readJson(localDataPath), this._readEngagementFile()])
+    const firstDays = new Map()
+    const record = (id, day) => {
+      if (id && (!clientId || clientId === id) && validReviewDay(day) && (!firstDays.has(id) || firstDays.get(id) > day)) {
+        firstDays.set(id, day)
+      }
+    }
+    for (const row of data.timeEntries ?? []) record(row.clientId, row.date)
+    for (const row of data.reimbursements ?? []) record(row.clientId, row.date)
+    for (const row of engagements) {
+      if (['signed', 'superseded'].includes(row.status) && row.signedAt && Number.isFinite(Date.parse(row.signedAt))) {
+        record(row.clientId, dateOnlyInZone(new Date(row.signedAt)))
+      }
+    }
+    return (data.clients ?? []).filter((client) => !clientId || client.id === clientId)
+      .map((client) => ({ id: client.id, name: client.name, stage: client.lifecycleStage ?? 'active',
+        firstDay: firstDays.get(client.id) ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
   }
 
   /** The file backend's engagement arrays, read once (never written here). */

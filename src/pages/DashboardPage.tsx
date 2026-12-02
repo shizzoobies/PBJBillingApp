@@ -31,6 +31,7 @@ import {
   waitingToggleRefusal,
 } from '../../lib/waiting-on-state.js'
 import { useAppContext } from '../AppContext'
+import { AnnualScopeReminders } from '../components/AnnualScopeReminders'
 import {
   DashboardArrangeButton,
   DashboardPanel,
@@ -910,6 +911,7 @@ function OwnerDashboardView() {
         </div>
       </header>
 
+      <AnnualScopeReminders />
       <DashboardPanel panel="alerts" label="Alerts" className="dashboard-alerts" collapsible={false}>
         <button
           type="button"

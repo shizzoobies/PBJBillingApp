@@ -19,6 +19,8 @@
   type PersistedInvoiceLine,
   type ClientNote,
   type ClientPendingNote,
+  type ClientScopeReview,
+  type ClientScopeReviewAction,
   type ClientStatementAccount,
   type FeatureRequest,
   type FeatureRequestAttachment,
@@ -121,6 +123,15 @@ function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   headers.set('X-Preview-Mode', '1')
   headers.set('X-Preview-As', previewUserId)
   return fetch(input, { ...init, headers })
+}
+
+export type DueScopeReview = { clientId: string; name: string; year: number }
+
+export async function fetchDueScopeReviews(signal?: AbortSignal): Promise<DueScopeReview[]> {
+  const response = await apiFetch('/api/client-scope-reviews/due', { credentials: 'same-origin', signal })
+  if (!response.ok) throw new Error('Could not load annual scope reviews.')
+  const result = await response.json() as { reviews: DueScopeReview[] }
+  return result.reviews
 }
 
 export async function fetchFirmSettings(signal?: AbortSignal) {
@@ -4434,6 +4445,30 @@ export async function updateClientNoteRequest(clientId: string, noteId: string, 
     throw new ApiError(response.status, message || `Failed to save the note (${response.status})`, code)
   }
   return ((await response.json()) as { note: ClientNote }).note
+}
+
+async function clientScopeReviewRequest(clientId: string, init: RequestInit) {
+  const response = await apiFetch(`/api/clients/${encodeURIComponent(clientId)}/scope-review`, {
+    credentials: 'same-origin',
+    ...init,
+  })
+  if (!response.ok) {
+    const { message, code } = await safeError(response)
+    throw new ApiError(response.status, message || 'Could not load or save the scope review.', code)
+  }
+  return ((await response.json()) as { review: ClientScopeReview }).review
+}
+
+export function getClientScopeReview(clientId: string, signal?: AbortSignal) {
+  return clientScopeReviewRequest(clientId, { signal })
+}
+
+export function saveClientScopeReview(clientId: string, action: ClientScopeReviewAction & { id: string }) {
+  return clientScopeReviewRequest(clientId, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(action),
+  })
 }
 
 // ---- Statement dates box: reference-only accounts + day-of-month per client ----

@@ -15,6 +15,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ClientEngagementsCard } from '../components/ClientEngagementsCard'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
+import { ClientReviewRecord } from '../components/ClientReviewRecord'
 import { ClientSignedDocuments } from '../components/ClientSignedDocuments'
 import { useAppContext } from '../AppContext'
 import { ChecklistCard, NewTaskForm } from './ChecklistsPage'
@@ -686,6 +687,7 @@ export function ClientDetailPage() {
       {activeSection === 'scope' && ownerMode && !previewMode ? (
         <div className="client-tab-panel" id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
           <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} />
+          <ClientReviewRecord key={`review-${client.id}`} clientId={client.id} />
         </div>
       ) : null}
 

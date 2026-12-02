@@ -255,6 +255,32 @@ afterAll(async () => {
 
 let store
 
+describe('annual scope review roster', () => {
+  it('uses signed and worked dates and only lists eligible active clients', async () => {
+    const originalAuth = existsSync(localAuthPath) ? await readFile(localAuthPath) : null
+    onTestFinished(async () => {
+      if (originalAuth) await writeFile(localAuthPath, originalAuth)
+      else await rm(localAuthPath, { force: true })
+    })
+    await writeFile(localDataPath, JSON.stringify({
+      clients: [
+        { id: 'a', name: 'Returning' }, { id: 'b', name: 'New' },
+        { id: 'c', name: 'Former', lifecycleStage: 'inactive' }, { id: 'd', name: 'No evidence' },
+      ],
+      timeEntries: [{ clientId: 'a', date: '2026-09-01' }, { clientId: 'c', date: '2020-05-02' }],
+      reimbursements: [{ clientId: 'b', date: '2025-12-20' }],
+    }))
+    await writeFile(localAuthPath, JSON.stringify({ engagements: [
+      { clientId: 'a', status: 'superseded', signedAt: '2025-12-02T01:00:00Z' },
+      { clientId: 'b', status: 'void', signedAt: '2023-01-01T12:00:00Z' },
+    ] }))
+    expect(await store.listDueClientScopeReviews('2026-12-01')).toEqual([
+      { clientId: 'a', name: 'Returning', year: 2026 },
+    ])
+    expect((await store.listDueClientScopeReviews('2026-12-20')).map((row) => row.clientId).sort()).toEqual(['a', 'b'])
+  })
+})
+
 beforeEach(async () => {
   for (const file of extraLedgerPaths) await rm(file, { force: true })
   store = new AppDataStore()
@@ -64752,5 +64778,96 @@ describe('payroll test notifications', () => {
     const entries = await store.listNotifications('owner', { limit: 1 })
     expect(entries[0].link).toContain('person=staff&entry=time-real')
     expect(await store.unreadNotificationCount('owner')).toBe(3)
+  })
+})
+
+describe('private client scope review history', () => {
+  const today = '2026-12-01'
+  const actor = 'owner'
+  const actionId = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+
+  it('serializes file actions, rejects stale and repeat changes, and leaves private history outside workspace data', async () => {
+    const ledgerPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
+    const oldLedger = existsSync(ledgerPath) ? await readFile(ledgerPath) : null
+    await rm(ledgerPath, { force: true })
+    onTestFinished(async () => {
+      if (oldLedger) await writeFile(ledgerPath, oldLedger)
+      else await rm(ledgerPath, { force: true })
+    })
+    await writeFile(localDataPath, JSON.stringify({
+      clients: [{ id: 'a', name: 'Review client' }, { id: 'b', name: 'Unknown start' }],
+      timeEntries: [{ clientId: 'a', date: '2026-09-01' }],
+    }))
+    const get = () => store.getClientScopeReview('a', today)
+    const save = (input) => store.saveClientScopeReview('a', input, actor, today)
+    expect(await get()).toEqual({ serviceStart: '2026-09-01', recordedStart: '2026-09-01', dueYear: null, history: [] })
+    expect(await store.getClientScopeReview('does-not-exist', today)).toBeNull()
+
+    const correction = { id: actionId(1), kind: 'start', serviceStart: '2025-11-01', previousStart: '2026-09-01' }
+    const competing = { ...correction, id: actionId(2), serviceStart: '2025-10-01' }
+    const [firstDate, secondDate] = await Promise.allSettled([save(correction), save(competing)])
+    expect(firstDate).toMatchObject({ status: 'fulfilled', value: {
+      serviceStart: '2025-11-01', recordedStart: '2026-09-01', dueYear: 2026,
+    } })
+    expect(secondDate).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+    expect((await save(correction)).history).toHaveLength(1)
+    await expect(save({ ...correction, serviceStart: '2025-01-01' })).rejects.toMatchObject({ statusCode: 409 })
+    expect(await store.listDueClientScopeReviews(today)).toEqual([{ clientId: 'a', name: 'Review client', year: 2026 }])
+
+    const completion = { id: actionId(3), kind: 'complete', year: 2026, note: 'Private scope decision' }
+    const [first, second, retry] = await Promise.allSettled([
+      save(completion), save({ ...completion, id: actionId(4) }), save(completion),
+    ])
+    expect(first).toMatchObject({ status: 'fulfilled', value: { dueYear: null } })
+    expect(second).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+    expect(retry).toMatchObject({ status: 'fulfilled', value: { dueYear: null } })
+    expect(await store.listDueClientScopeReviews(today)).toEqual([])
+    await expect(save({ id: actionId(5), kind: 'note', note: 'x'.repeat(2001) })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(save({ ...correction, id: actionId(6), serviceStart: '2026-12-02' })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(save({ ...correction, id: actionId(7), serviceStart: '2026-02-30' })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(store.saveClientScopeReview('does-not-exist', completion, actor, today)).rejects.toMatchObject({ statusCode: 404 })
+    expect(await save({ id: actionId(8), kind: 'note', note: 'Owner follow-up' })).toMatchObject({
+      history: [
+        { id: actionId(8), kind: 'note', serviceStart: null, year: null, note: 'Owner follow-up', actorId: actor },
+        { id: actionId(3), kind: 'complete', serviceStart: null, year: 2026, note: 'Private scope decision', actorId: actor },
+        { id: actionId(1), kind: 'start', serviceStart: '2025-11-01', year: null, note: '', actorId: actor },
+      ],
+    })
+    const newWorkspace = await store.read()
+    expect(JSON.stringify(newWorkspace)).not.toContain('Private scope decision')
+    await store.write(newWorkspace)
+    expect((await get()).history).toHaveLength(3)
+    expect(await store.listDueClientScopeReviews('2027-12-01')).toEqual([{ clientId: 'a', name: 'Review client', year: 2027 }])
+  })
+
+  it('validates and records a completion while holding the Postgres transaction lock', async () => {
+    const ledger = []
+    const statements = []
+    const query = async (sql, params) => {
+      statements.push(sql.trim())
+      if (sql.includes('with service_days')) {
+        return { rows: [{ id: 'a', name: 'Review client', stage: 'active', first_day: '2025-09-01' }] }
+      }
+      if (sql.includes('insert into client_scope_review_events')) {
+        const [id, , kind, serviceStart, year, note, actorId, createdAt] = params
+        ledger.unshift({ id, kind, serviceStart, year, note, actorId, createdAt })
+      }
+      return { rows: sql.includes('from client_scope_review_events') ? ledger : [] }
+    }
+    store.pool = { connect: async () => ({ query, release() {} }) }
+    const completion = { id: actionId(1), kind: 'complete', year: 2026 }
+    expect(await store.saveClientScopeReview('a', completion, actor, today)).toMatchObject({
+      recordedStart: '2025-09-01', serviceStart: '2025-09-01', dueYear: null,
+      history: [{ id: actionId(1), kind: 'complete', year: 2026, actorId: actor, note: '' }],
+    })
+    expect(statements.map((sql) => sql.split('\n')[0])).toEqual([
+      'BEGIN', 'select pg_advisory_xact_lock(hashtext($1))', 'with service_days as (',
+      'select id, kind, to_char(service_start, \'YYYY-MM-DD\') as "serviceStart",',
+      'insert into client_scope_review_events', 'COMMIT',
+    ])
+    await expect(store.saveClientScopeReview('a', { ...completion, id: actionId(2) }, actor, today))
+      .rejects.toMatchObject({ statusCode: 409 })
+    expect(statements.at(-1)).toBe('ROLLBACK')
+    expect(ledger).toHaveLength(1)
   })
 })

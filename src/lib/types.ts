@@ -401,6 +401,26 @@ export type Package = {
  * letter, intake chat and outcome. Endpoint-managed: never in the bulk
  * workspace payload, fetched by the Proposals pages themselves.
  */
+export type ClientScopeReview = {
+  serviceStart: string | null
+  recordedStart: string | null
+  dueYear: number | null
+  history: Array<{
+    id: string
+    kind: 'start' | 'note' | 'complete'
+    serviceStart: string | null
+    year: number | null
+    note: string
+    actorId: string
+    createdAt: string
+  }>
+}
+
+export type ClientScopeReviewAction =
+  | { kind: 'start'; serviceStart: string; previousStart: string | null }
+  | { kind: 'note'; note: string }
+  | { kind: 'complete'; year: number; note?: string }
+
 export type ProposalStatus = 'draft' | 'sent' | 'accepted' | 'declined'
 
 /** What the calculator priced, frozen on the proposal (spec §4.2). */
