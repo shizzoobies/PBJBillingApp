@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-02. Client Scope rework is local.** On `codex/pbj-scope-rework`, owners can enter an older original proposal, start a requote from its saved lines, and compare each service against the original. Alex approved the local `client_scope_baselines` table. Keep historical entry and requote edits separate from sending, signing, and billing. The December dashboard rework is on `codex/pbj-review-list-rework`. Both tickets are In progress for Alex's review. [Client Scope plan](plans/client-scope-review.md)
+
 **2026-12-02. Owner Settings navigation is live at `8e0b8a4`.** Brittany can open Client defaults, Proposals, Firm profile, Notifications, or Security from the top of Settings. The signed-in production check covered all five categories. The QuickBooks payroll integration and its Settings category are local on `codex/pbj-qbo-local` and `codex/pbj-settings-qbo-preview`. [Live Settings](https://app.pbjsatime.com/settings)
 
 **2026-12-01. All three December updates are live.** Client Scope and draft requotes shipped at `b5ecb1f`, payroll approvals at `dd2882a`, and annual scope reminders with private review history at `92f404f`. Each release passed live checks before the next push. All three Updates are marked Shipped. The final owner dashboard had zero reviews due for December 1. Two active clients have no recorded service start. The Timesheet client filter and invoice credit edits remain local on `codex/review-brittany-requests`.
@@ -1900,6 +1902,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-02. Brittany returned the two client review tickets.** `featreq-2cc00e30` now uses the original service lines when creating a draft. A manually recorded original can predate a newer accepted proposal. The local fixture covers edited fees, added and removed services, old recipients, alternative catalog tiers, repeated requests, and concurrent saves. `featreq-7bb22543` keeps the December dashboard review list visible when empty and links to missing or potentially incomplete service dates. The read-only December 2 production count was 48 active clients, 46 with service evidence starting in 2026 and two without a usable start. Neither feature has been released. The combined local preview branch is `codex/pbj-scope-rework-preview`. Verification evidence is under `D:\PBJ Accounting Work\scope-rework-evidence`.
 
 **2026-12-02. Released the standalone Settings layout.** Alex approved the Settings release and kept QuickBooks local. GitHub Actions deployed `8e0b8a4f` in [run 46956479719](https://github.com/shizzoobies/PBJBillingApp/actions/runs/46956479719). Production health returned the matching commit, healthy Postgres, and maintenance off. The live JavaScript and CSS matched the verified standalone build byte for byte. The authenticated rollout recorded a ready, running Container with zero exits. Historical startup logs returned HTTP 403. The signed-in owner opened all five categories. All three proposal editors started collapsed, and the proposal-pricing shortcut opened the pricing editor. The category menu fit at 360, 768, and 1280 pixels without horizontal page overflow. The live browser recorded zero console errors. Firm settings returned 401 when signed out. The ElevenLabs agent synced the released manifest with 16 tools attached. Production evidence is under `D:\PBJ Accounting Work\settings-nav-evidence`.
 

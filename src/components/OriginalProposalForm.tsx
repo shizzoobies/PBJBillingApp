@@ -54,4 +54,3 @@ export function OriginalProposalForm({ clientId, saved, cancel }: {
     </form>
   )
 }
-
