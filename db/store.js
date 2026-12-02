@@ -65,6 +65,7 @@ import {
 } from '../lib/plan-cadence.js'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../lib/firm-time.js'
 import { validReviewDay } from '../lib/client-review-calendar.js'
+import { originalScopeLines } from '../lib/proposal-scope.js'
 import {
   applyClientScopeReviewAction,
   clientScopeReviewDates,
@@ -89,6 +90,8 @@ import {
   cleanProposalInputs,
   cleanProposalProspect,
   cleanProposalSelections,
+  SCOPE_LINE_ID,
+  normalizeScopeLine,
   formatProposalMoney,
   hoursByRoleOf,
   priceProposal,
@@ -314,6 +317,7 @@ const localAuthPath = path.join(projectRoot, 'tmp', 'auth-state.json')
 const localFeatureRequestsPath = path.join(projectRoot, 'tmp', 'feature-requests.json')
 const localFeedbackLedgerPath = path.join(projectRoot, 'tmp', 'feedback-attachments.json')
 const localClientScopeReviewPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
+const localScopeBaselinesPath = path.join(projectRoot, 'tmp', 'client-scope-baselines.json')
 const localRateAgreementsPath = path.join(projectRoot, 'tmp', 'client-rate-agreements.json')
 const sessionTtlMs = 1000 * 60 * 60 * 24 * 7
 
@@ -6858,6 +6862,12 @@ export class AppDataStore {
 
   async initialize() {
     if (this.pool) {
+      await this.pool.query(`
+        create table if not exists client_scope_baselines (
+          client_id text primary key, id uuid unique not null,
+          proposal_date date, lines jsonb not null, recorded_at timestamptz not null, recorded_by text not null
+        )
+      `)
       await this.pool.query(`
         create table if not exists client_scope_review_events (
           sequence bigint generated always as identity,
@@ -14393,6 +14403,102 @@ export class AppDataStore {
   // always the calculator's answer — the letter, the PDF and the list read it
   // and nothing else ever computes a price.
 
+  async _scopeClientName(clientId) {
+    if (this.pool) {
+      const { rows } = await this.pool.query('select name from clients where id = $1', [clientId])
+      return rows[0]?.name
+    }
+    const data = await readJson(localDataPath)
+    return data.clients?.find(client => client.id === clientId)?.name
+  }
+
+  async getClientScopeBaseline(clientId) {
+    if (this.pool) {
+      const { rows } = await this.pool.query(`select id, proposal_date::text as "proposalDate",
+        lines, recorded_at as "recordedAt" from client_scope_baselines where client_id = $1`, [clientId])
+      return rows[0] ? { ...rows[0], recordedAt: new Date(rows[0].recordedAt).toISOString() } : null
+    }
+    const rows = existsSync(localScopeBaselinesPath) ? await readJson(localScopeBaselinesPath) : []
+    const record = rows.find(row => row.clientId === clientId)
+    if (!record) return null
+    const { clientId: _client, recordedBy: _actor, ...baseline } = record
+    return baseline
+  }
+
+  async saveClientScopeBaseline(clientId, input, actorId) {
+    if (!await this._scopeClientName(clientId)) throw new ClientScopeReviewError(404, 'Client not found.')
+    const proposalDate = input?.proposalDate ?? null
+    if (proposalDate !== null && (!validReviewDay(proposalDate) || proposalDate < '0001-01-01')) {
+      throw new ClientScopeReviewError(400, 'Enter a valid proposal date.')
+    }
+    if (!Array.isArray(input?.lines) || input.lines.some(line => !line || typeof line !== 'object' ||
+      !['Monthly', 'Annual and one-time', 'Software', 'Clean-up'].includes(line.group) ||
+      (line.group === 'Annual and one-time' ? !['annual', 'one-time'].includes(line.cadence) : line.cadence != null) ||
+      Math.abs(line.amount * 100 - Math.round(line.amount * 100)) > 0.00001)) {
+      throw new ClientScopeReviewError(400, 'Enter a service name, fee type and amount in dollars and cents for each line.')
+    }
+    const lines = originalScopeLines(input.lines.map(({ name, group, cadence, amount }) => ({ name, group, cadence, amount })))
+    if (!lines) throw new ClientScopeReviewError(400, 'Enter 1 to 200 complete services with a valid fee.')
+    const baseline = { id: randomUUID(), proposalDate, lines, recordedAt: nowIso() }
+    const alreadySaved = () => { throw new ClientScopeReviewError(409, 'An original proposal has already been saved. Reload Scope to see it.') }
+    if (this.pool) {
+      const inserted = await this.pool.query(`insert into client_scope_baselines
+        (client_id, id, proposal_date, lines, recorded_at, recorded_by)
+        values ($1, $2, $3, $4::jsonb, $5, $6) on conflict (client_id) do nothing returning id`,
+      [clientId, baseline.id, proposalDate, JSON.stringify(lines), baseline.recordedAt, actorId])
+      if (!inserted.rows.length) alreadySaved()
+    } else {
+      await enqueueFileOperation(localScopeBaselinesPath, async () => {
+        const rows = existsSync(localScopeBaselinesPath) ? JSON.parse(await readFile(localScopeBaselinesPath, 'utf8')) : []
+        if (rows.some(row => row.clientId === clientId)) alreadySaved()
+        const temp = localScopeBaselinesPath + '.' + baseline.id + '.tmp'
+        try {
+          await fsWriteFile(temp, JSON.stringify([...rows, { ...baseline, clientId, recordedBy: actorId }]), { mode: 0o600 })
+          await rename(temp, localScopeBaselinesPath)
+        } catch (error) {
+          await rm(temp, { force: true }).catch(() => {})
+          throw error
+        }
+      })
+    }
+    return baseline
+  }
+
+  async startClientRequote(clientId, sourceId, actorId, requestId) {
+    if (typeof requestId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId)) {
+      throw new ClientScopeReviewError(400, 'A valid requote request ID is required.')
+    }
+    const company = await this._scopeClientName(clientId)
+    if (!company) throw new ClientScopeReviewError(404, 'Client not found.')
+    const baseline = await this.getClientScopeBaseline(clientId)
+    let original = baseline
+    const prospect = { company }
+    let inputs = {}
+    if (!baseline) {
+      const [proposals, engagements] = await Promise.all([
+        this.listProposals({ clientId }), this.listEngagements({ clientId }),
+      ])
+      const first = (records, field) => records.sort((a, b) =>
+        String(a[field] ?? '9999').localeCompare(String(b[field] ?? '9999')) || a.id.localeCompare(b.id))[0]
+      const signed = first(engagements.filter(e => e.kind === 'original' &&
+        (e.status === 'signed' || (e.status === 'superseded' && e.signedAt))), 'signedAt')
+      const proposal = signed?.proposalId ? await this.getProposal(signed.proposalId) :
+        first(proposals.filter(p => p.status === 'accepted'), 'acceptedAt')
+      if (proposal?.status === 'accepted' && (!proposal.clientId || proposal.clientId === clientId)) {
+        original = { id: proposal.id, lines: originalScopeLines(proposal.pricingSnapshot?.lines) }
+        inputs = proposal.inputs
+      }
+    }
+    if (!original?.lines || original.id !== sourceId) {
+      throw new ClientScopeReviewError(409, 'The original proposal is unavailable or has changed. Reload Scope before starting a requote.')
+    }
+    return this.createProposal({
+      clientId, prospect, inputs, applyDefaults: false, createdBy: actorId, requoteRequestId: requestId.toLowerCase(),
+      scopeOriginal: { sourceId: original.id, lines: original.lines },
+      selections: original.lines.map(({ serviceId, ...scopeLine }) => ({ serviceId, scopeLine })),
+    })
+  }
+
   /** Normalize a stored proposal (either backend's row shape) for the API. */
   static mapProposal(row) {
     if (!row) return null
@@ -14525,6 +14631,8 @@ export class AppDataStore {
     selections = [],
     createdBy = null,
     copiedFromId = null,
+    scopeOriginal = null,
+    requoteRequestId = null,
     applyDefaults = true,
   } = {}) {
     const pricing = (await this.getFirmSettings()).proposalPricing
@@ -14533,16 +14641,20 @@ export class AppDataStore {
       pricing.inputs.map((input) => input.key),
     )
     const seededInputs = applyDefaults ? withInputDefaults(cleanInputs, pricing.inputs) : cleanInputs
-    const cleanSelections = cleanProposalSelections(selections)
+    const normalized = cleanProposalSelections(selections)
+    const cleanSelections = scopeOriginal ? normalized : normalized.filter(entry => !entry.scopeLine)
     const now = nowIso()
     const record = {
-      id: `prop-${randomUUID().slice(0, 8)}`,
+      id: requoteRequestId ? `requote-${requoteRequestId}` : `prop-${randomUUID().slice(0, 8)}`,
       status: 'draft',
       prospect: cleanProposalProspect(prospect),
       clientId: cleanProposalId(clientId),
       inputs: seededInputs,
       selections: cleanSelections,
-      pricingSnapshot: proposalSnapshot(pricing, seededInputs, cleanSelections, now),
+      pricingSnapshot: {
+        ...proposalSnapshot(pricing, seededInputs, cleanSelections, now),
+        ...(scopeOriginal ? { scopeOriginal } : {}),
+      },
       letter: null,
       letterAt: null,
       messages: [],
@@ -14563,6 +14675,7 @@ export class AppDataStore {
         `insert into proposals (id, status, prospect, client_id, inputs, selections,
             pricing_snapshot, copied_from_id, created_by, created_at, updated_at)
          values ($1, 'draft', $2::jsonb, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $9)
+         ${requoteRequestId ? 'on conflict (id) do nothing' : ''}
          returning ${PROPOSAL_COLUMNS}`,
         [
           record.id,
@@ -14576,19 +14689,30 @@ export class AppDataStore {
           now,
         ],
       )
+      if (requoteRequestId && !rows[0]) return existingRequote(await this.getProposal(record.id))
       return AppDataStore.mapProposal(rows[0] ?? record)
     }
 
     // One queue slot for the read AND the write, so two drafts made at the same
     // instant (the questionnaire's submit and its retry button) cannot each read
     // the list before the other has pushed. Raw fs calls only in here.
-    await enqueueFileOperation(localAuthPath, async () => {
+    return enqueueFileOperation(localAuthPath, async () => {
       const authState = JSON.parse(await readFile(localAuthPath, 'utf8'))
       if (!Array.isArray(authState.proposals)) authState.proposals = []
+      const existing = requoteRequestId && authState.proposals.find(row => row.id === record.id)
+      if (existing) return existingRequote(AppDataStore.mapProposal(existing))
       authState.proposals.push(record)
       await fsWriteFile(localAuthPath, JSON.stringify(authState, null, 2))
+      return AppDataStore.mapProposal(record)
     })
-    return AppDataStore.mapProposal(record)
+
+    function existingRequote(existing) {
+      if (!existing || existing.clientId !== clientId || existing.createdBy !== createdBy ||
+          existing.pricingSnapshot?.scopeOriginal?.sourceId !== scopeOriginal?.sourceId) {
+        throw new ClientScopeReviewError(409, 'This request was already used for a different requote.')
+      }
+      return existing
+    }
   }
 
   /**
@@ -14631,6 +14755,23 @@ export class AppDataStore {
       )
     }
     const has = (key) => Object.prototype.hasOwnProperty.call(patch ?? {}, key)
+    const scopeOriginal = current.pricingSnapshot?.scopeOriginal
+    if (scopeOriginal && has('clientId') && patch.clientId !== current.clientId) {
+      throw new ProposalStateError('A requote belongs to the client whose original proposal it uses.')
+    }
+    const staleScope = () => new ProposalStateError('This requote changed in another tab. Reload the proposal before saving these edits.')
+    if (scopeOriginal && has('expectedSelections') &&
+        JSON.stringify(cleanProposalSelections(patch.expectedSelections)) !== JSON.stringify(current.selections)) throw staleScope()
+    if (has('selections') && Array.isArray(patch.selections)) {
+      const countLimit = 200
+      if (scopeOriginal && patch.selections.length > countLimit) throw new ProposalStateError('A proposal can have up to 200 services.')
+      const originalIds = new Set(scopeOriginal?.lines.map(line => line.serviceId))
+      const invalid = patch.selections.some(selection => {
+        const id = typeof selection?.serviceId === 'string' ? selection.serviceId.trim() : ''
+        return SCOPE_LINE_ID.test(id) && (!originalIds.has(id) || !normalizeScopeLine(selection.scopeLine))
+      })
+      if (invalid) throw new ProposalStateError('One of the original services has an invalid name, fee type or amount.')
+    }
     const recognizedFields = ['prospect', 'clientId', 'inputs', 'selections', 'letterText']
     const isExplicitReprice = !recognizedFields.some((key) => has(key))
     if (isExplicitReprice && current.status !== 'draft') {
@@ -14650,6 +14791,18 @@ export class AppDataStore {
         : current.inputs,
       selections: has('selections') ? cleanProposalSelections(patch.selections) : current.selections,
     }
+    if (scopeOriginal && has('selections')) {
+      const sourceById = new Map(scopeOriginal.lines.map(line => [line.serviceId, line]))
+      const catalogIds = new Set(next.selections.filter(entry => !entry.scopeLine).map(entry => entry.serviceId))
+      for (const entry of next.selections.filter(entry => entry.scopeLine)) {
+        const source = sourceById.get(entry.serviceId)
+        if (source?.catalogServiceId && catalogIds.has(source.catalogServiceId)) {
+          throw new ProposalStateError('That catalog service is already included in the original lines.')
+        }
+        if (source?.catalogServiceId) entry.scopeLine.catalogServiceId = source.catalogServiceId
+        else delete entry.scopeLine.catalogServiceId
+      }
+    }
     const updatedAt = nowIso()
     const sentRates =
       current.pricingSnapshot?.rates && Object.keys(current.pricingSnapshot.rates).length > 0
@@ -14667,6 +14820,7 @@ export class AppDataStore {
             softwareLocksOf(current.pricingSnapshot?.lines),
           )
         : proposalSnapshot(pricing, next.inputs, next.selections, updatedAt)
+    if (scopeOriginal && shouldReprice) pricingSnapshot.scopeOriginal = scopeOriginal
 
     if (this.pool) {
       const sets = [
@@ -14709,14 +14863,16 @@ export class AppDataStore {
       // the WHERE, not only in the read above.
       const draftGuard = isExplicitReprice ? " and status = 'draft'" : ''
       const queryParams = has('clientId') ? [...params, current.clientId] : params
+      const scopeGuard = scopeOriginal ? ` and selections = $${queryParams.push(JSON.stringify(current.selections))}::jsonb` : ''
       const { rows } = await this.pool.query(
         `update proposals
             set ${sets.join(', ')}
-          where id = $1 and status not in ('accepted', 'declined')${draftGuard}${clientIdGuard}
+          where id = $1 and status not in ('accepted', 'declined')${draftGuard}${clientIdGuard}${scopeGuard}
           returning ${PROPOSAL_COLUMNS}`,
         queryParams,
       )
       if (rows[0]) return AppDataStore.mapProposal(rows[0])
+      if (scopeOriginal) throw staleScope()
       if (isExplicitReprice) {
         // The explicit reprice is draft-only at WRITE time too: a concurrent
         // Send moved it to 'sent' after this call read it as a draft.
@@ -14732,43 +14888,46 @@ export class AppDataStore {
       )
     }
 
-    const authState = await readJson(localAuthPath)
-    const target = (Array.isArray(authState.proposals) ? authState.proposals : []).find(
-      (row) => row && row.id === id,
-    )
-    if (!target) return null
-    // File-backend parity with the Postgres path above (N2, final fix wave
-    // round 2): re-check right before writing, since the read at the top of
-    // this method and this second read straddle an `await` a concurrent
-    // write can land in — same convention `setProposalLetter` uses.
-    if (target.status === 'accepted' || target.status === 'declined') {
-      throw new ProposalStateError(
-        `This proposal is ${proposalOutcomeWords(target.status)} — copy it to a new proposal to change anything.`,
+    return enqueueFileOperation(localAuthPath, async () => {
+      const authState = JSON.parse(await readFile(localAuthPath, 'utf8'))
+      const target = (Array.isArray(authState.proposals) ? authState.proposals : []).find(
+        (row) => row && row.id === id,
       )
-    }
-    if (isExplicitReprice && target.status !== 'draft') {
-      throw new ProposalStateError(
-        `Only a draft can be repriced — this proposal is ${proposalOutcomeWords(target.status)}.`,
-      )
-    }
-    if (has('clientId') && (target.clientId ?? null) !== (current.clientId ?? null)) {
-      throw new ProposalStateError(
-        `This proposal is ${proposalOutcomeWords(target.status)} — copy it to a new proposal to change anything.`,
-      )
-    }
-    Object.assign(target, next, { pricingSnapshot, updatedAt })
-    if (has('letterText')) {
-      target.letter = {
-        subject: current.letter?.subject ?? '',
-        sections: current.letter?.sections ?? [],
-        text: typeof patch.letterText === 'string' ? patch.letterText.slice(0, 20000) : '',
+      if (!target) return null
+      // File-backend parity with the Postgres path above (N2, final fix wave
+      // round 2): re-check right before writing, since the read at the top of
+      // this method and this second read straddle an `await` a concurrent
+      // write can land in — same convention `setProposalLetter` uses.
+      if (target.status === 'accepted' || target.status === 'declined') {
+        throw new ProposalStateError(
+          `This proposal is ${proposalOutcomeWords(target.status)} — copy it to a new proposal to change anything.`,
+        )
       }
-    }
-    if (has('clientId')) {
-      target.clientId = cleanProposalId(patch.clientId)
-    }
-    await writeFile(localAuthPath, JSON.stringify(authState, null, 2))
-    return AppDataStore.mapProposal(target)
+      if (isExplicitReprice && target.status !== 'draft') {
+        throw new ProposalStateError(
+          `Only a draft can be repriced — this proposal is ${proposalOutcomeWords(target.status)}.`,
+        )
+      }
+      if (has('clientId') && (target.clientId ?? null) !== (current.clientId ?? null)) {
+        throw new ProposalStateError(
+          `This proposal is ${proposalOutcomeWords(target.status)} — copy it to a new proposal to change anything.`,
+        )
+      }
+      if (scopeOriginal && JSON.stringify(cleanProposalSelections(target.selections)) !== JSON.stringify(current.selections)) throw staleScope()
+      Object.assign(target, next, { pricingSnapshot, updatedAt })
+      if (has('letterText')) {
+        target.letter = {
+          subject: current.letter?.subject ?? '',
+          sections: current.letter?.sections ?? [],
+          text: typeof patch.letterText === 'string' ? patch.letterText.slice(0, 20000) : '',
+        }
+      }
+      if (has('clientId')) {
+        target.clientId = cleanProposalId(patch.clientId)
+      }
+      await fsWriteFile(localAuthPath, JSON.stringify(authState, null, 2))
+      return AppDataStore.mapProposal(target)
+    })
   }
 
   /**
@@ -14857,6 +15016,7 @@ export class AppDataStore {
       selections: source.selections,
       createdBy,
       copiedFromId: source.id,
+      scopeOriginal: source.pricingSnapshot?.scopeOriginal,
       // Copy keeps exactly the source's figures - a standard value added
       // to the catalog since the source was created must not appear on the
       // copy where the source never had it (featreq-311473e2 pt 2).
@@ -14928,7 +15088,7 @@ export class AppDataStore {
     }
     return {
       stay,
-      staySnapshot: price(stay),
+      staySnapshot: { ...price(stay), ...(source.pricingSnapshot?.scopeOriginal ? { scopeOriginal: source.pricingSnapshot.scopeOriginal } : {}) },
       part: {
         id: `prop-${randomUUID().slice(0, 8)}`,
         status: 'draft',
@@ -14936,7 +15096,7 @@ export class AppDataStore {
         clientId: source.clientId ?? null,
         inputs: source.inputs,
         selections: move,
-        pricingSnapshot: price(move),
+        pricingSnapshot: { ...price(move), ...(source.pricingSnapshot?.scopeOriginal ? { scopeOriginal: source.pricingSnapshot.scopeOriginal } : {}) },
         letter: null,
         letterAt: null,
         messages: [],

@@ -80,7 +80,11 @@ export type ProposalPricing = {
   softwareSeeded?: boolean
 }
 
+export declare const SCOPE_LINE_ID: RegExp
+export declare function normalizeScopeLine(raw: unknown): import('./proposal-scope.js').ScopeLine | null
+
 export type ProposalSelection = {
+  scopeLine?: import('./proposal-scope.js').ScopeLine
   serviceId: string
   quantity?: number
   flatAmount?: number

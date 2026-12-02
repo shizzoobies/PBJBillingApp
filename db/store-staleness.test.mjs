@@ -64781,6 +64781,76 @@ describe('payroll test notifications', () => {
   })
 })
 
+describe('historical scope baselines and requotes', () => {
+  const requestId = '5d746f38-6d67-4569-89e7-a0240fe04229'
+  const payload = { proposalDate: '2024-07-12', lines: [
+    { name: 'Bookkeeping', group: 'Monthly', cadence: null, amount: 101.25 },
+    { name: 'Bookkeeping', group: 'Annual and one-time', cadence: 'annual', amount: 250 },
+  ] }
+
+  it('saves one private original and prices independent editable drafts from its recorded lines', async () => {
+    const file = path.join(projectRoot, 'tmp', 'client-scope-baselines.json')
+    const oldLedger = existsSync(file) ? await readFile(file) : null
+    await rm(file, { force: true })
+    onTestFinished(async () => oldLedger ? writeFile(file, oldLedger) : rm(file, { force: true }))
+    const save = input => store.saveClientScopeBaseline('c1', input, 'owner')
+    await expect(save({ ...payload, lines: [{ ...payload.lines[0], amount: -2 }] })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(save({ ...payload, proposalDate: '0000-02-01' })).rejects.toMatchObject({ statusCode: 400 })
+    const [first, other] = await Promise.allSettled([save(payload), save(payload)])
+    expect(first.status).toBe('fulfilled')
+    expect(other).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+    const baseline = first.value
+    const start = id => store.startClientRequote('c1', baseline.id, 'owner', id)
+    const [draft, retried] = await Promise.all([start(requestId), start(requestId)])
+    expect(retried.id).toBe(draft.id)
+    expect(draft.pricingSnapshot.totals).toMatchObject({ monthly: 101.25, annual: 250 })
+    expect(draft).toMatchObject({ status: 'draft', sentAt: null, letter: null, emailLog: [] })
+    const line = draft.selections[0]
+    const edited = await store.updateProposal(draft.id, {
+      selections: [{ ...line, scopeLine: { ...line.scopeLine, name: 'Monthly books', amount: 180 } }],
+    })
+    expect(edited.pricingSnapshot.totals).toMatchObject({ monthly: 180, annual: 0 })
+    expect(edited.pricingSnapshot.scopeOriginal.lines).toEqual(baseline.lines)
+    expect((await store.updateProposal(draft.id)).pricingSnapshot.scopeOriginal.lines).toEqual(baseline.lines)
+    await expect(store.updateProposal(draft.id, { clientId: 'unrelated' })).rejects.toThrow(/belongs to the client/)
+    await expect(store.updateProposal(draft.id, { selections: [{ ...line, serviceId: 'scope:99' }] })).rejects.toThrow(/original services/)
+    const next = await start('47cbffc3-614b-4009-b942-344e0f6d08a3')
+    expect(next.id).not.toBe(draft.id)
+    expect(next.pricingSnapshot.totals).toEqual(draft.pricingSnapshot.totals)
+    expect(await store.getClientScopeBaseline('c1')).toEqual(baseline)
+    expect(await store.getClientScopeBaseline('unrelated')).toBeNull()
+  })
+
+  it('seeds from the accepted snapshot without reusing old recipients or adding a catalog service twice', async () => {
+    const service = (await store.getFirmSettings()).proposalPricing.services.find(s => s.active && s.group === 'Monthly')
+    vi.spyOn(store, 'getClientScopeBaseline').mockResolvedValue(null)
+    vi.spyOn(store, 'listEngagements').mockResolvedValue([])
+    vi.spyOn(store, 'listProposals').mockResolvedValue([{ id: 'accepted-test', status: 'accepted', clientId: 'c1',
+      prospect: { email: 'former@example.invalid', notes: 'Private prior conversation' }, inputs: {},
+      pricingSnapshot: { lines: [{ serviceId: service.id, group: service.group, name: 'Historical fee', amount: 123 }] } }])
+    const draft = await store.startClientRequote('c1', 'accepted-test', 'owner', '12121212-4040-4040-8040-121212121212')
+    expect(draft.prospect).toMatchObject({ company: 'Acme', email: '', notes: '' })
+    expect(draft.selections[0].scopeLine.catalogServiceId).toBe(service.id)
+    await expect(store.updateProposal(draft.id, { selections: [...draft.selections, { serviceId: service.id }] })).rejects.toThrow(/already included/)
+    await store.updateProposal(draft.id, { expectedSelections: draft.selections, selections: [] })
+    await expect(store.updateProposal(draft.id, { expectedSelections: draft.selections, selections: draft.selections })).rejects.toThrow(/changed in another tab/)
+  })
+
+  it('uses a bound insert and keeps the first PostgreSQL baseline on conflict', async () => {
+    const pool = { query: vi.fn(async sql => {
+      if (sql.includes('select name from clients')) return { rows: [{ name: 'Acme' }] }
+      return { rows: [] }
+    }) }
+    store.pool = pool
+    await expect(store.saveClientScopeBaseline('c1', payload, 'owner')).rejects.toMatchObject({ statusCode: 409 })
+    const [sql, params] = pool.query.mock.calls[1]
+    expect(sql).toContain('on conflict (client_id) do nothing')
+    expect(params[0]).toBe('c1')
+    expect(JSON.parse(params[3])).toMatchObject([{ serviceId: 'scope:1', amount: 101.25 }, { serviceId: 'scope:2', amount: 250 }])
+    expect(params[5]).toBe('owner')
+  })
+})
+
 describe('private client scope review history', () => {
   const today = '2026-12-01'
   const actor = 'owner'

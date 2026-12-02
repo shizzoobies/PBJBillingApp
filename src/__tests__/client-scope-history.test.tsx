@@ -3,10 +3,14 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanProposalProspect } from '../../lib/proposal-pricing.js'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
-import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
+import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest,
+  getClientScopeBaselineRequest, saveClientScopeBaselineRequest, startClientRequoteRequest } from '../lib/api'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
 
 vi.mock('../lib/api', () => ({
+  getClientScopeBaselineRequest: vi.fn(),
+  saveClientScopeBaselineRequest: vi.fn(),
+  startClientRequoteRequest: vi.fn(),
   createProposalRequest: vi.fn(),
   getProposalRequest: vi.fn(),
   listEngagementsRequest: vi.fn(),
@@ -43,6 +47,7 @@ function openScope(currentClient: Client = client) {
 describe('client scope history', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(getClientScopeBaselineRequest).mockResolvedValue(null)
     vi.mocked(listProposalsRequest).mockResolvedValue([])
     vi.mocked(listEngagementsRequest).mockResolvedValue([])
   })
@@ -163,10 +168,40 @@ describe('client scope history', () => {
     expect(screen.getByText('Retired')).toBeVisible()
   })
 
+  it('distinguishes no-charge software from unpriced zero service fees in the recorded original', async () => {
+    const row = { serviceId: 'scope:1', name: 'Reporting', group: 'Monthly' as const, cadence: null, amount: 0, flag: null, tier: null }
+    vi.mocked(getClientScopeBaselineRequest).mockResolvedValue({ id: 'baseline', recordedAt: '2026-12-02', proposalDate: null,
+      lines: [row, { ...row, serviceId: 'scope:2', group: 'Software', name: 'Bill Pay Basic' }] })
+    openScope()
+    expect(await screen.findByText(/Reporting · Monthly · Unpriced/)).toBeVisible()
+    expect(screen.getByText(/Bill Pay Basic · Software · No charge/)).toBeVisible()
+  })
+
+  it('enters a legacy original even with a later accepted proposal and starts a draft from its stable source', async () => {
+    const row = { serviceId: 'scope:1', name: 'Books', group: 'Monthly' as const, cadence: null, amount: 125, flag: null, tier: null }
+    const baseline = { id: 'original-id', proposalDate: null, recordedAt: '2026-12-02', lines: [row] }
+    vi.mocked(listProposalsRequest).mockResolvedValue([proposal({ id: 'later', status: 'accepted', acceptedAt: '2025-01-01' })])
+    vi.mocked(saveClientScopeBaselineRequest).mockResolvedValue(baseline)
+    vi.mocked(startClientRequoteRequest).mockResolvedValue(proposal({}))
+    openScope()
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter an earlier original proposal' }))
+    fireEvent.change(screen.getByLabelText('Service name'), { target: { value: 'Books' } })
+    fireEvent.change(screen.getByLabelText('Fee amount'), { target: { value: '125' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save original proposal' }).closest('form')!)
+    expect(await screen.findByRole('heading', { name: 'Manually entered original proposal' })).toBeVisible()
+    expect(saveClientScopeBaselineRequest).toHaveBeenCalledWith(client.id, { proposalDate: null,
+      lines: [{ name: 'Books', amount: 125, group: 'Monthly', cadence: null }] })
+    const changes = screen.getByRole('heading', { name: 'Other recorded scope decisions' }).closest('section')!
+    expect(within(changes).getByRole('link', { name: 'Accepted proposal' })).toHaveAttribute('href', '/proposals/later')
+    fireEvent.click(screen.getByRole('button', { name: 'Start a draft requote' }))
+    expect(startClientRequoteRequest).toHaveBeenCalledWith(client.id, baseline.id, expect.any(String))
+    expect(await screen.findByRole('heading', { name: 'Draft editor' })).toBeVisible()
+  })
+
   it('starts a draft linked to the current client', async () => {
     vi.mocked(createProposalRequest).mockResolvedValue(proposal({}))
     openScope()
-    fireEvent.click(screen.getByRole('button', { name: 'Start a draft requote' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a blank proposal' }))
     expect(createProposalRequest).toHaveBeenCalledWith({ clientId: client.id, prospect: { company: client.name } })
     expect(await screen.findByRole('heading', { name: 'Draft editor' })).toBeVisible()
   })

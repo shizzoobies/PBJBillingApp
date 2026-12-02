@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { billingPeriodSentence } from '../../lib/billing-period.js'
-import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest } from '../lib/api'
+import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest,
+  getClientScopeBaselineRequest, startClientRequoteRequest, type ClientScopeBaseline } from '../lib/api'
+import { originalScopeLines, scopeComparison, scopeFrequency, type ScopeLine } from '../../lib/proposal-scope.js'
+import { isNoChargeLine } from '../../lib/proposal-pricing.js'
+import { OriginalProposalForm } from './OriginalProposalForm'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
 import { currency, getBillingPeriodLabel, localDateOnly, MONTH_NAMES, normalizeBillingMonth } from '../lib/utils'
 import './ClientScopeHistory.css'
 
-type ScopeHistory = { proposals: Proposal[]; engagements: Engagement[]; unreadProposalIds: Set<string> }
+type ScopeHistory = { proposals: Proposal[]; engagements: Engagement[]; unreadProposalIds: Set<string>; baseline: ClientScopeBaseline | null }
 type LoadState = { data: ScopeHistory } | { error: string } | null
 
 const fees = [
@@ -86,8 +90,8 @@ function wasSigned(engagement: Engagement) {
 }
 
 async function loadScopeHistory(clientId: string): Promise<ScopeHistory> {
-  const [proposals, engagements] = await Promise.all([
-    listProposalsRequest(clientId), listEngagementsRequest({ clientId }),
+  const [proposals, engagements, baseline] = await Promise.all([
+    listProposalsRequest(clientId), listEngagementsRequest({ clientId }), getClientScopeBaselineRequest(clientId),
   ])
   // An older letter can retain the link to a prospect proposal whose client was
   // never backfilled. A signed letter for this client is the evidence for that link.
@@ -105,14 +109,45 @@ async function loadScopeHistory(clientId: string): Promise<ScopeHistory> {
       return null
     }
   }))
-  return { proposals: [...proposals, ...recovered.filter((proposal) => proposal !== null)], engagements, unreadProposalIds }
+  return { proposals: [...proposals, ...recovered.filter((proposal) => proposal !== null)], engagements, unreadProposalIds, baseline }
 }
 
-function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
+function ScopeLineDetails({ line }: { line: ScopeLine }) {
+  return <>{line.name}{line.tier ? ` (${line.tier})` : ''} · {scopeFrequency(line)} · {line.amount > 0 ? currency.format(line.amount) : isNoChargeLine(line) ? 'No charge' : 'Unpriced'}</>
+}
+
+function RequoteComparison({ proposal }: { proposal: Proposal }) {
+  const snapshot = proposal.pricingSnapshot
+  if (!snapshot?.scopeOriginal) return null
+  return <details className="client-scope-comparison" open={proposal.status === 'draft'}>
+    <summary>Original vs. rescoped · {dateLabel(proposal.updatedAt)} · {proposal.status}</summary>
+    <p><Link to={`/proposals/${encodeURIComponent(proposal.id)}`}>Open requote</Link></p>
+    <ul className="client-scope-history">
+      {scopeComparison(snapshot.scopeOriginal.lines, snapshot.lines).map(({ before, after, status }) => (
+        <li key={before?.serviceId ?? after?.serviceId}>
+          <strong>{status}</strong>
+          <dl className="client-scope-columns">
+            <div><dt>Original</dt><dd>{before ? <ScopeLineDetails line={before} /> : 'No original line'}</dd></div>
+            <div><dt>Rescoped</dt><dd>{after ? <ScopeLineDetails line={after} /> : 'Removed from requote'}</dd></div>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  </details>
+}
+
+function History({ proposals, engagements, unreadProposalIds, baseline, client, setBaseline }: ScopeHistory & {
+  client: Client; setBaseline: (value: ClientScopeBaseline) => void
+}) {
+  const navigate = useNavigate()
+  const [entering, setEntering] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [requestId] = useState(() => crypto.randomUUID())
+  const [createError, setCreateError] = useState('')
   const accepted = byRecordedDate(proposals.filter((proposal) => proposal.status === 'accepted'), (proposal) => proposal.acceptedAt)
   const signed = byRecordedDate(engagements.filter(wasSigned), (engagement) => engagement.signedAt)
   const original = signed.find((engagement) => engagement.kind === 'original')
-  const initialProposal = original?.proposalId
+  const initialProposal = baseline ? undefined : original?.proposalId
     ? accepted.find((proposal) => proposal.id === original.proposalId)
     : accepted[0]
   const changes = [
@@ -127,6 +162,22 @@ function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
     !latest || (engagement.signedAt ?? '') > (latest.signedAt ?? '') ? engagement : latest,
   undefined)
   const drafts = proposals.filter((proposal) => proposal.status === 'draft')
+  const sourceId = baseline?.id ?? (originalScopeLines(initialProposal?.pricingSnapshot?.lines) ? initialProposal?.id : null)
+  const requotes = proposals.filter(proposal => proposal.pricingSnapshot?.scopeOriginal)
+
+  async function startRequote() {
+    setCreating(true)
+    setCreateError('')
+    try {
+      const draft = sourceId
+        ? await startClientRequoteRequest(client.id, sourceId, requestId)
+        : await createProposalRequest({ clientId: client.id, prospect: { company: client.name } })
+      navigate(`/proposals/${encodeURIComponent(draft.id)}`)
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Could not start the draft. Check Draft proposals before trying again.')
+      setCreating(false)
+    }
+  }
 
   return (
     <>
@@ -134,7 +185,10 @@ function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
         <h3>Starting scope</h3>
         <p className="muted-text">Open the linked records for the actual terms. Earlier agreements may be in Signed documents or outside the app.</p>
         <div className="client-scope-columns">
-          {initialProposal ? <ProposalEvidence proposal={initialProposal} />
+          {baseline ? <article className="client-scope-record"><h4>Manually entered original proposal</h4>
+            <p>{baseline.proposalDate ? dateLabel(baseline.proposalDate) : 'Original proposal date unavailable'}</p>
+            <ul className="client-scope-history">{baseline.lines.map(line => <li key={line.serviceId}><ScopeLineDetails line={line} /></li>)}</ul>
+          </article> : initialProposal ? <ProposalEvidence proposal={initialProposal} />
             : <p className="muted-text">{original?.proposalId && unreadProposalIds.has(original.proposalId)
               ? 'The proposal referenced by the original engagement could not be read.'
               : 'No initial accepted proposal is linked here.'}</p>}
@@ -142,6 +196,15 @@ function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
             : <p className="muted-text">No signed original engagement is linked here.</p>}
         </div>
         <Link to="?tab=overview#client-section-documents">Signed documents</Link>
+        {entering ? <OriginalProposalForm clientId={client.id} cancel={() => setEntering(false)}
+          saved={value => { setBaseline(value); setEntering(false) }} /> : <>
+          {!baseline && <button type="button" className="secondary-action" onClick={() => setEntering(true)}>Enter an earlier original proposal</button>}
+          {!sourceId && <p className="muted-text">Enter the original service lines to start a requote, or start a blank proposal.</p>}
+          <button type="button" className="primary-action" disabled={creating} onClick={startRequote}>
+            {creating ? 'Starting draft…' : sourceId ? 'Start a draft requote' : 'Start a blank proposal'}
+          </button>
+        </>}
+        {createError && <p role="alert" className="auth-error">{createError}</p>}
       </section>
       <section className="panel client-scope-panel">
         <h3>Other recorded scope decisions</h3>
@@ -155,6 +218,10 @@ function History({ proposals, engagements, unreadProposalIds }: ScopeHistory) {
           </ul>
         ) : <p className="muted-text">No other accepted or signed changes are linked here.</p>}
       </section>
+      {requotes.length > 0 && <section className="panel client-scope-panel">
+        <h3>Requote comparisons</h3>
+        {requotes.map(proposal => <RequoteComparison key={proposal.id} proposal={proposal} />)}
+      </section>}
       {drafts.length ? (
         <section className="panel client-scope-panel">
           <h3>Draft proposals</h3>
@@ -208,11 +275,8 @@ function CurrentSettings({ client, plans }: { client: Client; plans: Subscriptio
 }
 
 export function ClientScopeHistory({ client, plans }: { client: Client; plans: SubscriptionPlan[] }) {
-  const navigate = useNavigate()
   const [result, setResult] = useState<LoadState>(null)
   const [attempt, setAttempt] = useState(0)
-  const [creating, setCreating] = useState(false)
-  const [createError, setCreateError] = useState('')
 
   useEffect(() => {
     let active = true
@@ -227,27 +291,11 @@ export function ClientScopeHistory({ client, plans }: { client: Client; plans: S
     return () => { active = false }
   }, [client.id, attempt])
 
-  async function startRequote() {
-    setCreating(true)
-    setCreateError('')
-    try {
-      const draft = await createProposalRequest({ clientId: client.id, prospect: { company: client.name } })
-      navigate(`/proposals/${encodeURIComponent(draft.id)}`)
-    } catch {
-      setCreateError('Could not start the draft. Check Draft proposals before trying again.')
-      setCreating(false)
-    }
-  }
-
   return (
     <div className="client-scope">
       <div className="section-heading">
         <h2>Scope and requote for {client.name}</h2>
-        <button type="button" className="primary-action" disabled={creating} onClick={startRequote}>
-          {creating ? 'Starting draft…' : 'Start a draft requote'}
-        </button>
       </div>
-      {createError ? <p role="alert" className="auth-error">{createError}</p> : null}
       <CurrentSettings client={client} plans={plans} />
       {!result ? <p role="status">Loading scope history…</p> : null}
       {result && 'error' in result ? (
@@ -256,7 +304,7 @@ export function ClientScopeHistory({ client, plans }: { client: Client; plans: S
           <button type="button" className="secondary-action" onClick={() => { setResult(null); setAttempt(attempt + 1) }}>Try again</button>
         </div>
       ) : null}
-      {result && 'data' in result ? <History {...result.data} /> : null}
+      {result && 'data' in result ? <History {...result.data} client={client} setBaseline={baseline => setResult({ data: { ...result.data, baseline } })} /> : null}
     </div>
   )
 }

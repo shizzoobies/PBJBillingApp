@@ -14661,6 +14661,43 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    const scopeBaselineMatch = normalizedPath.match(/^\/api\/clients\/([^/]+)\/scope-baseline(\/requote)?$/)
+    if (scopeBaselineMatch) {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || request.headers['x-preview-mode'] === '1' || request.headers['x-preview-as'] || isCrossSiteOrigin(request)) {
+        sendJson(response, 403, { error: 'Only owners can access original proposals.' })
+        return
+      }
+      const [, clientId, requote] = scopeBaselineMatch
+      const privateHeaders = { 'Cache-Control': 'no-store' }
+      if (!requote && request.method === 'GET') {
+        sendJson(response, 200, await appDataStore.getClientScopeBaseline(clientId), privateHeaders)
+        return
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { error: 'Method not allowed.' }, { Allow: requote ? 'POST' : 'GET, POST' })
+        return
+      }
+      if (!isJsonContentType(request)) {
+        sendJson(response, 415, { error: 'application/json required' })
+        return
+      }
+      try {
+        const input = await readJsonBody(request)
+        const result = requote
+          ? await appDataStore.startClientRequote(clientId, input?.sourceId, session.user.id, input?.requestId)
+          : await appDataStore.saveClientScopeBaseline(clientId, input, session.user.id)
+        broadcastDataChanged()
+        sendJson(response, 201, result, privateHeaders)
+      } catch (error) {
+        if (error instanceof SyntaxError) sendJson(response, 400, { error: 'Invalid JSON.' })
+        else if ([400, 404, 409, 413].includes(error.statusCode)) sendJson(response, error.statusCode, { error: error.message })
+        else throw error
+      }
+      return
+    }
+
     const dueScopeReviews = normalizedPath === '/api/client-scope-reviews/due'
     const clientScopeReview = normalizedPath.match(/^\/api\/clients\/([^/]+)\/scope-review$/)
     if (dueScopeReviews || clientScopeReview) {
@@ -15687,7 +15724,7 @@ const server = createServer(async (request, response) => {
       }
       const payload = (await readJsonBody(request)) ?? {}
       const patch = {}
-      for (const field of ['prospect', 'clientId', 'inputs', 'selections', 'letterText']) {
+      for (const field of ['prospect', 'clientId', 'inputs', 'selections', 'letterText', 'expectedSelections']) {
         if (Object.prototype.hasOwnProperty.call(payload, field)) patch[field] = payload[field]
       }
       let updated

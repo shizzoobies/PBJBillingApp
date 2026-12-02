@@ -67,6 +67,29 @@
   gap: 0.75rem 1rem;
 }
 
+.client-scope-entry {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: end;
+  gap: 0.65rem;
+  margin-block: 0.75rem;
+}
+
+.client-scope-comparison summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+  font-weight: 600;
+}
+
+.client-scope-comparison dd {
+  margin: 0;
+}
+
+.client-scope-panel > button {
+  justify-self: start;
+}
+
 .client-scope-terms dt {
   font-weight: 600;
 }

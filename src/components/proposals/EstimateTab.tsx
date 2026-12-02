@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { ScopeLineEditor } from './ScopeLineEditor'
+import { scopeFrequency } from '../../../lib/proposal-scope.js'
 import { formatProposalMoney, isNoChargeLine, unpricedProposalLines } from '../../../lib/proposal-pricing.js'
 import { SavingNumberInput, SavingTextarea, SavingTextInput } from '../SectionKit'
 import { QuestionnaireAnswersPanel } from './QuestionnaireInbox'
@@ -125,7 +127,7 @@ export function EstimateTab({
   pricing: ProposalPricing
   clients: ReadonlyArray<{ id: string; name: string }>
   busy: boolean
-  onSave: (build: ProposalPatchBuilder) => void
+  onSave: (build: ProposalPatchBuilder, confirmed?: () => void) => void
   onReprice: () => void
   /** What the last chat turn changed (`changedKeys`), marked for her to see. */
   highlight?: ReadonlySet<string>
@@ -134,11 +136,30 @@ export function EstimateTab({
 }) {
   const locked = proposal.status === 'accepted' || proposal.status === 'declined'
   const snapshot = proposal.pricingSnapshot
+  const originalSelections = proposal.selections.filter(entry => entry.scopeLine)
+  const includedCatalogIds = new Set(originalSelections.map(entry => entry.scopeLine?.catalogServiceId))
+  const availableServices = pricing.services.filter(service => !includedCatalogIds.has(service.id))
   const saveSelections = (updater: (selections: ProposalSelection[]) => ProposalSelection[]) =>
     onSave((latest) => ({ selections: updater(latest.selections) }))
 
   return (
     <div className="proposal-estimate">
+      {snapshot?.scopeOriginal && <section className="panel">
+        <h3>Original service lines</h3>
+        <p>Edit the services carried into this requote. <a href="#proposal-add-services">Add services from the catalog</a></p>
+        <fieldset disabled={locked || busy} className="proposal-fieldset">
+          {originalSelections.map(({ serviceId, scopeLine }) => scopeLine && <div key={serviceId} className="surface-card">
+            <strong>{scopeLine.name}{scopeLine.tier ? ` (${scopeLine.tier})` : ''}</strong>
+            <p>{scopeFrequency(scopeLine)} · {scopeLine.amount > 0 ? formatProposalMoney(scopeLine.amount) : isNoChargeLine(scopeLine) ? 'No charge' : 'Unpriced'}</p>
+            <ScopeLineEditor line={scopeLine} save={(edit, expected, confirmed) => onSave(latest => {
+              const current = latest.selections.find(entry => entry.serviceId === serviceId)
+              if (JSON.stringify(current?.scopeLine) !== JSON.stringify(expected)) throw new Error('Original service changed.')
+              return { selections: updateSelection(latest.selections, serviceId, { scopeLine: edit }) }
+            }, confirmed)} remove={() => saveSelections(entries => entries.filter(entry => entry.serviceId !== serviceId))} />
+          </div>)}
+          {!originalSelections.length && <p>All original lines have been removed from this requote.</p>}
+        </fieldset>
+      </section>}
       <ProposalRatesBanner rates={pricing.rates} />
       <fieldset className="proposal-fieldset" disabled={locked}>
         <section className="panel">
@@ -161,6 +182,7 @@ export function EstimateTab({
               <select
                 className="input"
                 aria-label="Existing client"
+                disabled={Boolean(proposal.pricingSnapshot?.scopeOriginal)}
                 value={proposal.clientId ?? ''}
                 onChange={(event) => {
                   const clientId = event.target.value || null
@@ -211,8 +233,8 @@ export function EstimateTab({
         </section>
 
         <section className="panel">
-          <h3>Services</h3>
-          {pickerGroups(pricing.services, proposal.selections).map(({ group, rows }) => (
+          <h3 id="proposal-add-services">Services</h3>
+          {pickerGroups(availableServices, proposal.selections).map(({ group, rows }) => (
             <fieldset className="proposal-picker-group" key={group}>
               <legend>{group}</legend>
               {rows.map((row) => (
@@ -259,7 +281,7 @@ export function EstimateTab({
                       <tr key={line.serviceId ?? index}>
                         <td>
                           <strong>{line.tier ? `${line.name} (${line.tier})` : line.name}</strong>
-                          <div className="proposal-line-formula">{line.formula}</div>
+                          <div className="proposal-line-formula">{selection?.scopeLine ? scopeFrequency(line) : line.formula}</div>
                           {line.flag && !retired && line.flag !== 'no-rate' ? (
                             <div className="form-error">{FLAG_NOTES[line.flag] ?? line.flag}</div>
                           ) : null}
@@ -272,7 +294,7 @@ export function EstimateTab({
                               : formatProposalMoney(line.amount)}
                         </td>
                         <td>
-                          {retired ? (
+                          {selection?.scopeLine ? 'Original service line' : retired ? (
                             <button
                               type="button"
                               className="ghost-action"
