@@ -126,7 +126,7 @@ export function TwoFactorSetupPage({
     } else if (onClose) {
       onClose()
     } else {
-      window.location.assign('/settings')
+      window.location.assign('/security')
     }
   }
 

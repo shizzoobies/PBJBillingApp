@@ -14,7 +14,7 @@ export function SecurityPage() {
 
   // Owners manage 2FA from Settings.
   if (ownerMode) {
-    return <Navigate to="/settings" replace />
+    return <Navigate to="/settings#security" replace />
   }
 
   return (

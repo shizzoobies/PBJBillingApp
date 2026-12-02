@@ -11,7 +11,7 @@ export function ProposalRatesBanner({ rates }: { rates: Partial<ProposalRates> |
   if (!rates || unsetRateRoles(rates).length === 0) return null
   return (
     <p className="form-error" role="alert">
-      Proposal rates are not set — set them under <Link to="/settings">Settings &gt; Proposal pricing</Link>
+      Proposal rates are not set. Set them under <Link to="/settings#proposal-pricing">Settings &gt; Proposal pricing</Link>.
     </p>
   )
 }

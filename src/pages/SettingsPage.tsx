@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { ChangePasswordCard } from '../components/ChangePasswordCard'
 import { SettingsNavigation } from '../components/SettingsNavigation'
@@ -55,6 +55,7 @@ import {
 } from '../lib/proposals'
 
 export function SettingsPage() {
+  const { hash } = useLocation()
   const { ownerMode, sessionUser, setFirmSettings } = useAppContext()
   const [settings, setSettings] = useState<FirmSettings | null>(null)
   const [loading, setLoading] = useState(true)
@@ -143,7 +144,7 @@ export function SettingsPage() {
       <SettingsNavigation groups={[
         { id: 'client-defaults', label: 'Client defaults', content: <ClientDefaultsSection settings={settings} onCommit={commit} /> },
         { id: 'proposals', label: 'Proposals', content: <>
-          <ProposalPricingSection settings={settings} onCommit={commit} />
+          <ProposalPricingSection settings={settings} onCommit={commit} forceExpand={hash === '#proposal-pricing'} />
           <QuestionnaireQuestionsSection settings={settings} onCommit={commitOrThrow} />
           <EngagementSectionsSection pricing={settings.proposalPricing ?? defaultProposalPricing()} />
         </> },
@@ -778,9 +779,11 @@ function ClientDefaultsSection({
 export function ProposalPricingSection({
   settings,
   onCommit,
+  forceExpand = false,
 }: {
   settings: FirmSettings
   onCommit: (patch: Partial<FirmSettings>) => void | Promise<void>
+  forceExpand?: boolean
 }) {
   const pricing = settings.proposalPricing ?? defaultProposalPricing()
   // `SavingNumberInput`/`SavingTextInput` debounce 700ms and fire a closure
@@ -873,7 +876,7 @@ export function ProposalPricingSection({
     `${group} ${service.tier ? `${service.name} ${service.tier}` : service.name}`
 
   return (
-    <CollapsibleSection kicker="Proposals" title="Proposal pricing" lockable defaultCollapsed>
+    <CollapsibleSection kicker="Proposals" title="Proposal pricing" lockable defaultCollapsed forceExpand={forceExpand}>
       <p className="muted-text" style={{ marginTop: 0 }}>
         Every proposal line is a count from their books × a factor × one of these rates × a
         multiplier. These rates are for proposals only — they are not your team’s bill rates. A

@@ -763,7 +763,7 @@ describe('the proposal editor', () => {
       const banner = screen.getByRole('alert')
       expect(banner.textContent).toContain('Proposal rates are not set')
       expect(within(banner).getByRole('link', { name: 'Settings > Proposal pricing' }).getAttribute('href')).toBe(
-        '/settings',
+        '/settings#proposal-pricing',
       )
     })
 

@@ -6879,6 +6879,18 @@ h2 {
   min-height: 36px;
 }
 
+.settings-group .engagement-section-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-group .engagement-section-trigger {
+  min-inline-size: 0;
+}
+
+.settings-group .engagement-section-trigger select {
+  max-width: 100%;
+}
+
 @media (max-width: 600px) {
   .settings-nav {
     display: grid;
