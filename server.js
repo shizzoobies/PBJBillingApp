@@ -15724,7 +15724,7 @@ const server = createServer(async (request, response) => {
       }
       const payload = (await readJsonBody(request)) ?? {}
       const patch = {}
-      for (const field of ['prospect', 'clientId', 'inputs', 'selections', 'letterText', 'expectedSelections']) {
+      for (const field of ['prospect', 'clientId', 'inputs', 'selections', 'letterText', 'expectedSelections', 'expectedUpdatedAt']) {
         if (Object.prototype.hasOwnProperty.call(payload, field)) patch[field] = payload[field]
       }
       let updated

@@ -32,7 +32,7 @@ export function OriginalProposalForm({ clientId, saved, cancel }: {
       }
     }}>
       <h4>Enter the original proposal</h4>
-      <p>Copy the fees from the original agreement. Once saved, these lines are the starting point for every requote.</p>
+      <p>Copy the fees from the original agreement. Saving locks the original lines. Each requote starts with an editable copy.</p>
       <fieldset className="proposal-fieldset" disabled={busy}>
         <label className="field">Original proposal date (optional)<input type="date" className="input" value={date} onChange={event => setDate(event.target.value)} /></label>
         {lines.map((line, index) => (

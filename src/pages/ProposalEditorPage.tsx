@@ -437,7 +437,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
     setNotice('')
     setNoticePartId(null)
     enqueue(latest => updateProposalRequest(proposalId, {
-      ...build(latest), ...(latest.pricingSnapshot?.scopeOriginal ? { expectedSelections: latest.selections } : {}),
+      ...build(latest), ...(latest.pricingSnapshot?.scopeOriginal ? { expectedSelections: latest.selections, expectedUpdatedAt: latest.updatedAt } : {}),
     }), confirmed)
   }
 

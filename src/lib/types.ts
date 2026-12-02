@@ -502,6 +502,7 @@ export type ProposalPatch = Partial<{
   inputs: Record<string, number>
   selections: ProposalSelection[]
   expectedSelections: ProposalSelection[]
+  expectedUpdatedAt: string | null
   letterText: string
 }>
 

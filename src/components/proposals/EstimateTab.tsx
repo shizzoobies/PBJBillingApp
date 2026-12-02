@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ScopeLineEditor } from './ScopeLineEditor'
-import { scopeFrequency } from '../../../lib/proposal-scope.js'
+import { scopeFrequency, includedScopeServiceIds } from '../../../lib/proposal-scope.js'
 import { formatProposalMoney, isNoChargeLine, unpricedProposalLines } from '../../../lib/proposal-pricing.js'
 import { SavingNumberInput, SavingTextarea, SavingTextInput } from '../SectionKit'
 import { QuestionnaireAnswersPanel } from './QuestionnaireInbox'
@@ -14,6 +14,7 @@ import {
   type PickerRow,
   type ProposalPatchBuilder,
 } from '../../lib/proposals'
+import { ApiError } from '../../lib/types'
 import type {
   PayrollRun,
   Proposal,
@@ -137,7 +138,7 @@ export function EstimateTab({
   const locked = proposal.status === 'accepted' || proposal.status === 'declined'
   const snapshot = proposal.pricingSnapshot
   const originalSelections = proposal.selections.filter(entry => entry.scopeLine)
-  const includedCatalogIds = new Set(originalSelections.map(entry => entry.scopeLine?.catalogServiceId))
+  const includedCatalogIds = includedScopeServiceIds(snapshot?.scopeOriginal?.lines, proposal.selections, pricing.services)
   const availableServices = pricing.services.filter(service => !includedCatalogIds.has(service.id))
   const saveSelections = (updater: (selections: ProposalSelection[]) => ProposalSelection[]) =>
     onSave((latest) => ({ selections: updater(latest.selections) }))
@@ -153,7 +154,7 @@ export function EstimateTab({
             <p>{scopeFrequency(scopeLine)} · {scopeLine.amount > 0 ? formatProposalMoney(scopeLine.amount) : isNoChargeLine(scopeLine) ? 'No charge' : 'Unpriced'}</p>
             <ScopeLineEditor line={scopeLine} save={(edit, expected, confirmed) => onSave(latest => {
               const current = latest.selections.find(entry => entry.serviceId === serviceId)
-              if (JSON.stringify(current?.scopeLine) !== JSON.stringify(expected)) throw new Error('Original service changed.')
+              if (JSON.stringify(current?.scopeLine) !== JSON.stringify(expected)) throw new ApiError(409, 'This original service changed in another tab. Reload the proposal before saving these edits.')
               return { selections: updateSelection(latest.selections, serviceId, { scopeLine: edit }) }
             }, confirmed)} remove={() => saveSelections(entries => entries.filter(entry => entry.serviceId !== serviceId))} />
           </div>)}

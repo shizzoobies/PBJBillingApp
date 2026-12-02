@@ -65,7 +65,7 @@ import {
 } from '../lib/plan-cadence.js'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../lib/firm-time.js'
 import { validReviewDay } from '../lib/client-review-calendar.js'
-import { originalScopeLines } from '../lib/proposal-scope.js'
+import { originalScopeLines, includedScopeServiceIds } from '../lib/proposal-scope.js'
 import {
   applyClientScopeReviewAction,
   clientScopeReviewDates,
@@ -3721,6 +3721,10 @@ function withInputDefaults(inputs, catalogInputs) {
     }
   }
   return next
+}
+
+function scopeEditableFields(proposal) {
+  return [proposal.status, proposal.clientId, proposal.prospect, proposal.inputs, proposal.selections, proposal.pricingSnapshot, proposal.letter]
 }
 
 /** Trim and cap an id-like proposal field (clientId / createdBy / copiedFromId)
@@ -14760,6 +14764,7 @@ export class AppDataStore {
       throw new ProposalStateError('A requote belongs to the client whose original proposal it uses.')
     }
     const staleScope = () => new ProposalStateError('This requote changed in another tab. Reload the proposal before saving these edits.')
+    if (scopeOriginal && has('expectedUpdatedAt') && patch.expectedUpdatedAt !== current.updatedAt) throw staleScope()
     if (scopeOriginal && has('expectedSelections') &&
         JSON.stringify(cleanProposalSelections(patch.expectedSelections)) !== JSON.stringify(current.selections)) throw staleScope()
     if (has('selections') && Array.isArray(patch.selections)) {
@@ -14793,12 +14798,12 @@ export class AppDataStore {
     }
     if (scopeOriginal && has('selections')) {
       const sourceById = new Map(scopeOriginal.lines.map(line => [line.serviceId, line]))
-      const catalogIds = new Set(next.selections.filter(entry => !entry.scopeLine).map(entry => entry.serviceId))
+      const included = includedScopeServiceIds(scopeOriginal.lines, next.selections, pricing.services)
+      if (next.selections.some(entry => !entry.scopeLine && included.has(entry.serviceId))) {
+        throw new ProposalStateError('That catalog service is already included in the original lines. Remove the original before choosing a different tier.')
+      }
       for (const entry of next.selections.filter(entry => entry.scopeLine)) {
         const source = sourceById.get(entry.serviceId)
-        if (source?.catalogServiceId && catalogIds.has(source.catalogServiceId)) {
-          throw new ProposalStateError('That catalog service is already included in the original lines.')
-        }
         if (source?.catalogServiceId) entry.scopeLine.catalogServiceId = source.catalogServiceId
         else delete entry.scopeLine.catalogServiceId
       }
@@ -14863,7 +14868,11 @@ export class AppDataStore {
       // the WHERE, not only in the read above.
       const draftGuard = isExplicitReprice ? " and status = 'draft'" : ''
       const queryParams = has('clientId') ? [...params, current.clientId] : params
-      const scopeGuard = scopeOriginal ? ` and selections = $${queryParams.push(JSON.stringify(current.selections))}::jsonb` : ''
+      let scopeGuard = ''
+      if (scopeOriginal) {
+        queryParams.push(JSON.stringify(scopeEditableFields(current)))
+        scopeGuard = ` and jsonb_build_array(status, client_id, prospect, inputs, selections, pricing_snapshot, letter) = $${queryParams.length}::jsonb`
+      }
       const { rows } = await this.pool.query(
         `update proposals
             set ${sets.join(', ')}
@@ -14913,7 +14922,9 @@ export class AppDataStore {
           `This proposal is ${proposalOutcomeWords(target.status)} — copy it to a new proposal to change anything.`,
         )
       }
-      if (scopeOriginal && JSON.stringify(cleanProposalSelections(target.selections)) !== JSON.stringify(current.selections)) throw staleScope()
+      if (scopeOriginal && JSON.stringify(scopeEditableFields(AppDataStore.mapProposal(target))) !== JSON.stringify(scopeEditableFields(current))) {
+        throw staleScope()
+      }
       Object.assign(target, next, { pricingSnapshot, updatedAt })
       if (has('letterText')) {
         target.letter = {
