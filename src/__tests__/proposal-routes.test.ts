@@ -94,7 +94,7 @@ describe('the proposal CRUD routes are owner-only and same-origin', () => {
 
   it('the PATCH whitelists its fields and never hands the raw body to the store', () => {
     const block = routeBlock(/proposalIdMatch && request\.method === 'PATCH'/)
-    expect(block).toContain("['prospect', 'clientId', 'inputs', 'selections', 'letterText']")
+    expect(block).toContain("['prospect', 'clientId', 'inputs', 'selections', 'letterText', 'expectedSelections', 'expectedUpdatedAt']")
     expect(block).not.toContain('updateProposal(proposalIdMatch[1], payload)')
   })
 

@@ -425,6 +425,7 @@ export type ProposalStatus = 'draft' | 'sent' | 'accepted' | 'declined'
 
 /** What the calculator priced, frozen on the proposal (spec §4.2). */
 export type ProposalSnapshot = {
+  scopeOriginal?: import('../../lib/proposal-scope.js').ScopeOriginal
   rates: ProposalRates
   lines: PricedLine[]
   totals: ProposalTotals
@@ -500,6 +501,8 @@ export type ProposalPatch = Partial<{
   clientId: string | null
   inputs: Record<string, number>
   selections: ProposalSelection[]
+  expectedSelections: ProposalSelection[]
+  expectedUpdatedAt: string | null
   letterText: string
 }>
 

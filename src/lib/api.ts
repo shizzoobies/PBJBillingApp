@@ -1157,6 +1157,30 @@ export async function listProposalsRequest(clientId?: string): Promise<Proposal[
   return Array.isArray(body.proposals) ? body.proposals : []
 }
 
+export type ClientScopeBaseline = {
+  id: string
+  lines: import('../../lib/proposal-scope.js').OriginalScopeLine[]
+  proposalDate: string | null
+  recordedAt: string
+}
+
+const clientScopePath = (id: string) => `/api/clients/${encodeURIComponent(id)}/scope-baseline`
+
+export function getClientScopeBaselineRequest(id: string) {
+  return proposalRequest<ClientScopeBaseline | null>(clientScopePath(id), {}, 'Failed to load the original proposal')
+}
+
+export function saveClientScopeBaselineRequest(id: string, input: {
+  proposalDate: string | null
+  lines: Array<Pick<import('../../lib/proposal-scope.js').ScopeLine, 'name' | 'group' | 'cadence' | 'amount'>>
+}) {
+  return proposalRequest<ClientScopeBaseline>(clientScopePath(id), proposalJson('POST', input), 'Failed to save the original proposal')
+}
+
+export function startClientRequoteRequest(id: string, sourceId: string, requestId: string) {
+  return proposalRequest<Proposal>(`${clientScopePath(id)}/requote`, proposalJson('POST', { sourceId, requestId }), 'Failed to start the requote')
+}
+
 /** Owner-only: one proposal. */
 export function getProposalRequest(id: string): Promise<Proposal> {
   return proposalRequest<Proposal>(proposalPath(id), {}, 'Failed to load the proposal')

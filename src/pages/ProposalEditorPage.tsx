@@ -361,7 +361,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
   const [pickingRecipients, setPickingRecipients] = useState(false)
   const [freshRecipients, setFreshRecipients] = useState<Array<{ email: string; source: string }> | null>(null)
 
-  const enqueue = (action: (latest: Proposal) => Promise<Proposal>) => {
+  const enqueue = (action: (latest: Proposal) => Promise<Proposal>, confirmed?: () => void) => {
     beginBusy()
     const previous = queueRef.current
     // Wrap the WHOLE body in try/finally, including the `current` guard —
@@ -384,6 +384,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
           // and a failed chat turn must not clear an unrelated page error
           // (item 8, final fix wave).
           if (response !== current) setError('')
+          confirmed?.()
         }
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'That did not save — try again.')
@@ -430,12 +431,14 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal, pricing])
 
-  const save = (build: ProposalPatchBuilder) => {
+  const save = (build: ProposalPatchBuilder, confirmed?: () => void) => {
     // Her own edit ends the "what the chat just changed" marking.
     setHighlight(new Set())
     setNotice('')
     setNoticePartId(null)
-    enqueue((latest) => updateProposalRequest(proposalId, build(latest)))
+    enqueue(latest => updateProposalRequest(proposalId, {
+      ...build(latest), ...(latest.pricingSnapshot?.scopeOriginal ? { expectedSelections: latest.selections, expectedUpdatedAt: latest.updatedAt } : {}),
+    }), confirmed)
   }
 
   /**
@@ -747,6 +750,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
             <Link to="/proposals">Proposals</Link>
           </p>
           <h1>{proposalTitle(proposal)}</h1>
+          {proposal.pricingSnapshot?.scopeOriginal && proposal.clientId && <Link to={`/clients/${encodeURIComponent(proposal.clientId)}?tab=scope`}>Compare with original scope</Link>}
           <span className="status-pill">{PROPOSAL_STATUS_LABELS[proposal.status]}</span>
         </div>
         <div className="button-row">
