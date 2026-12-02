@@ -99,7 +99,7 @@ export function installFetchMock(options: FetchMockOptions): void {
       return jsonResponse({ count: 0 })
     }
     if (path.endsWith('/api/client-scope-reviews/due') && method === 'GET') {
-      return jsonResponse({ reviews: [] })
+      return jsonResponse({ decemberYear: null, reviews: [], missingStarts: [], notYetDue: [] })
     }
     // The Dashboard's saved arrangement: none saved (the default layout).
     if (path.endsWith('/api/me/dashboard-layout') && method === 'GET') {

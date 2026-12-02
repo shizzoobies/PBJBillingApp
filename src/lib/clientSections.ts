@@ -30,6 +30,8 @@ import { deriveChecklistStatus } from './utils'
 
 export type ClientSection = 'overview' | 'billing' | 'scope' | 'checklists' | 'time'
 
+export const CLIENT_SCOPE_REVIEW_ANCHOR = 'client-private-scope-review'
+
 /** Tab order. Overview is first, and is the default. */
 export const CLIENT_SECTION_KEYS: ClientSection[] = ['overview', 'billing', 'scope', 'checklists', 'time']
 

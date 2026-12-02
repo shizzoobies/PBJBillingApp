@@ -125,13 +125,21 @@ function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   return fetch(input, { ...init, headers })
 }
 
-export type DueScopeReview = { clientId: string; name: string; year: number }
+type ScopeReviewClient = { clientId: string; name: string }
 
-export async function fetchDueScopeReviews(signal?: AbortSignal): Promise<DueScopeReview[]> {
+export type ClientScopeReviewRoster = {
+  decemberYear: number | null
+  reviews: (ScopeReviewClient & { year: number })[]
+  missingStarts: ScopeReviewClient[]
+  notYetDue: (ScopeReviewClient & { serviceStart: string; recordedStart: string | null; ownerSet: boolean })[]
+}
+
+export async function fetchClientScopeReviewRoster(signal?: AbortSignal): Promise<ClientScopeReviewRoster> {
   const response = await apiFetch('/api/client-scope-reviews/due', { credentials: 'same-origin', signal })
   if (!response.ok) throw new Error('Could not load annual scope reviews.')
-  const result = await response.json() as { reviews: DueScopeReview[] }
-  return result.reviews
+  const result = await response.json() as Partial<ClientScopeReviewRoster> & Pick<ClientScopeReviewRoster, 'reviews'>
+  const { decemberYear = null, reviews, missingStarts = [], notYetDue = [] } = result
+  return { decemberYear, reviews, missingStarts, notYetDue }
 }
 
 export async function fetchFirmSettings(signal?: AbortSignal) {

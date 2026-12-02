@@ -6051,6 +6051,38 @@ td strong {
   font-size: 16px;
   color: var(--plum);
 }
+
+.dashboard-scope-reviews p,
+.dashboard-scope-reviews ul {
+  margin: 0 0 8px;
+}
+.dashboard-scope-reviews ul {
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+.dashboard-scope-reviews li + li {
+  margin-top: 6px;
+}
+.dashboard-scope-reviews h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+}
+.dashboard-scope-reviews details {
+  margin-top: 12px;
+}
+.dashboard-scope-reviews summary {
+  color: var(--plum);
+  cursor: pointer;
+  font-weight: 600;
+}
+.dashboard-scope-reviews details[open] summary {
+  margin-bottom: 8px;
+}
+.dashboard-scope-reviews > :last-child,
+.dashboard-scope-reviews details > :last-child {
+  margin-bottom: 0;
+}
+
 .dashboard-section-more {
   display: inline-block;
   margin-top: 10px;

@@ -44,6 +44,7 @@ import {
 import { inactiveClientIdSet, isInactiveClient, markInactiveConfirm } from '../lib/clientLifecycle'
 import {
   activeChecklistsForClient,
+  CLIENT_SCOPE_REVIEW_ANCHOR,
   CLIENT_SECTION_ANCHORS,
   resolveClientSection,
   summarizeClientMonthTime,
@@ -687,7 +688,11 @@ export function ClientDetailPage() {
       {activeSection === 'scope' && ownerMode && !previewMode ? (
         <div className="client-tab-panel" id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
           <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} />
-          <ClientReviewRecord key={`review-${client.id}`} clientId={client.id} />
+          <ClientReviewRecord
+            key={`review-${client.id}`}
+            clientId={client.id}
+            focusHeading={location.hash === `#${CLIENT_SCOPE_REVIEW_ANCHOR}`}
+          />
         </div>
       ) : null}
 

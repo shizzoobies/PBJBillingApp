@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { getClientScopeReview, saveClientScopeReview } from '../lib/api'
+import { CLIENT_SCOPE_REVIEW_ANCHOR } from '../lib/clientSections'
 import { ApiError, type ClientScopeReview, type ClientScopeReviewAction } from '../lib/types'
 import './ClientReviewRecord.css'
 
@@ -16,7 +17,7 @@ function dateLabel(value: string) {
   })
 }
 
-export function ClientReviewRecord({ clientId }: { clientId: string }) {
+export function ClientReviewRecord({ clientId, focusHeading = false }: { clientId: string; focusHeading?: boolean }) {
   const [review, setReview] = useState<ClientScopeReview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -32,8 +33,12 @@ export function ClientReviewRecord({ clientId }: { clientId: string }) {
   const attempts = useRef<Partial<Record<ActionKind, { signature: string; id: string }>>>({})
   const completion = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const headingId = useId()
+  const noteLabelId = useId()
   const dialogId = useId()
+
+  useEffect(() => {
+    if (focusHeading) heading.current?.focus()
+  }, [focusHeading])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -121,8 +126,8 @@ export function ClientReviewRecord({ clientId }: { clientId: string }) {
   }
 
   return (
-    <section className="panel client-scope-panel client-review-record" aria-labelledby={headingId}>
-      <h3 id={headingId} ref={heading} tabIndex={-1}>Private scope review</h3>
+    <section className="panel client-scope-panel client-review-record" aria-labelledby={CLIENT_SCOPE_REVIEW_ANCHOR}>
+      <h3 id={CLIENT_SCOPE_REVIEW_ANCHOR} ref={heading} tabIndex={-1}>Private scope review</h3>
       <p className="muted-text">Owners only. Notes stay on this client record.</p>
       {!review && !loadError ? <p role="status">Loading review record…</p> : null}
       {loadError ? (
@@ -181,9 +186,9 @@ export function ClientReviewRecord({ clientId }: { clientId: string }) {
             if (note.trim()) void save({ kind: 'note', note: note.trim() })
           }}>
             <label className="field">
-              <span id={`${headingId}-note-label`}>Private review note</span>
+              <span id={noteLabelId}>Private review note</span>
               <textarea className="input" rows={3} maxLength={noteLimit} value={note} disabled={busy}
-                aria-labelledby={`${headingId}-note-label`}
+                aria-labelledby={noteLabelId}
                 onChange={(event) => setNote(event.target.value)} />
             </label>
             {notice?.kind === 'note' ? <p role="alert" className="auth-error">{notice.message}</p> : null}

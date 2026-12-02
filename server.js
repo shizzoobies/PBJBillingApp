@@ -14673,7 +14673,7 @@ const server = createServer(async (request, response) => {
       const privateHeaders = { 'Cache-Control': 'no-store' }
       if (request.method === 'GET') {
         if (dueScopeReviews) {
-          sendJson(response, 200, { reviews: await appDataStore.listDueClientScopeReviews() }, privateHeaders)
+          sendJson(response, 200, await appDataStore.getClientScopeReviewRoster(), privateHeaders)
           return
         }
         const review = await appDataStore.getClientScopeReview(clientScopeReview[1])

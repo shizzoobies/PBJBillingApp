@@ -30739,7 +30739,8 @@ export class AppDataStore {
     })
   }
 
-  async listDueClientScopeReviews(today = firmToday()) {
+  async getClientScopeReviewRoster(today = firmToday()) {
+    const decemberYear = today.slice(5, 7) === '12' ? Number(today.slice(0, 4)) : null
     const candidates = await this.clientReviewCandidates()
     const historyByClient = new Map()
     let rows
@@ -30760,10 +30761,23 @@ export class AppDataStore {
       if (!historyByClient.has(row.clientId)) historyByClient.set(row.clientId, [])
       historyByClient.get(row.clientId).push(row)
     }
-    return candidates.flatMap((client) => {
-      const { dueYear } = clientScopeReviewDates(client, historyByClient.get(client.id) ?? [], today)
-      return dueYear ? [{ clientId: client.id, name: client.name, year: dueYear }] : []
-    })
+    const reviews = []
+    const missingStarts = []
+    const notYetDue = []
+    for (const client of candidates) {
+      if (client.stage !== 'active') continue
+      const history = historyByClient.get(client.id) ?? []
+      const { dueYear, serviceStart, recordedStart } = clientScopeReviewDates(client, history, today)
+      const identity = { clientId: client.id, name: client.name }
+      if (dueYear) {
+        reviews.push({ ...identity, year: dueYear })
+      } else if (decemberYear && !serviceStart) {
+        missingStarts.push(identity)
+      } else if (decemberYear && !history.some((entry) => entry.kind === 'complete' && entry.year >= decemberYear)) {
+        notYetDue.push({ ...identity, serviceStart, recordedStart, ownerSet: history.some((entry) => entry.kind === 'start') })
+      }
+    }
+    return { decemberYear, reviews, missingStarts, notYetDue }
   }
 
   async _readClientScopeReviewEvents(clientId, runner) {
