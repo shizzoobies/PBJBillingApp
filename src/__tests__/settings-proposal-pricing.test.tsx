@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { act, useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultProposalPricing, sanitizeProposalPricing } from '../../lib/proposal-pricing.js'
 import { ProposalPricingSection } from '../pages/SettingsPage'
 import { DEFAULT_FIRM_SETTINGS, type FirmSettings, type ProposalPricing } from '../lib/types'
+
+beforeEach(() => window.localStorage.setItem('pbj.section.Proposal pricing.collapsed', '0'))
 
 /**
  * The Settings page's "Proposal pricing" section (featreq-311473e2, spec §4.1).

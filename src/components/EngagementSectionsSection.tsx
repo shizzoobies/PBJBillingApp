@@ -189,7 +189,7 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
   }
 
   return (
-    <CollapsibleSection kicker="Engagements" title="Engagement sections" lockable>
+    <CollapsibleSection kicker="Engagements" title="Engagement sections" lockable defaultCollapsed>
       <p className="muted-text" style={{ marginTop: 0 }}>
         When you accept a proposal, its engagement letter is put together from these sections, in this order: each
         section goes in when it is set to Always, when the proposal has a service in one of its groups, or when the

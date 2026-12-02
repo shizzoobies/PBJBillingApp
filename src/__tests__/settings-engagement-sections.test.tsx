@@ -46,6 +46,7 @@ const lastSaved = () => api.saveEngagementSectionsRequest.mock.calls.at(-1)?.[0]
 
 async function renderSection() {
   render(<EngagementSectionsSection pricing={defaultProposalPricing()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Engagement sections' }))
   await screen.findByRole('group', { name: 'Section Payroll' })
 }
 

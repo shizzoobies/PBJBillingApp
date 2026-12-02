@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultProposalPricing } from '../../lib/proposal-pricing.js'
 import {
   buildQuestionnaire,
@@ -76,6 +76,7 @@ async function addQuestion(label: string, type: string, when?: { question: strin
 }
 
 describe('the Questionnaire card on Settings', () => {
+  beforeEach(() => window.localStorage.setItem('pbj.section.Questionnaire.collapsed', '0'))
   it("lists the app's own questions read-only, by section, without their ids", () => {
     renderCard()
     const app = screen.getByText('The questions the app always asks').closest('details') as HTMLElement

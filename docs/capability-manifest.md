@@ -770,6 +770,8 @@ Sidebar: **My Week** (under Operations for the owner; after Delayed for the team
 
 ## Settings (owner only)
 
+Use the categories at the top of Settings to open Client defaults, Proposals, Firm profile, Notifications or Security. A visit to Settings opens Client defaults. Proposal pricing, the questionnaire, engagement sections, branding, mailing address and tax identifiers start collapsed. Use the arrow beside a section title to expand it. The browser remembers your choice, and switching categories keeps your unfinished edits during that visit.
+
 - Firm identity: name, tagline, logo upload (shows in sidebar, login, invoices, printed reports), brand color (sidebar background), sidebar text color, active-section color. A contrast guard auto-corrects illegible color combinations.
 - Mailing address, contact details, EIN (invoices).
 - **Proposal pricing** - the three proposal rates (Bookkeeper B, Accountant A, Controller C; not the team's bill rates; seeded at her confirmed $75, $115 and $125; a zero rate shows a warning beside it), labels for the counts collected, and the service catalog: each row is count x factor x role rate x multiplier, a flat amount typed per proposal, or the payroll / sales tax block. Rows can be edited, added or retired (Retire / Restore); editing never reprices a proposal already written. An input's standard value fills in a new proposal; a flat/per-count row's standard fills in only when she first picks it.

@@ -6827,6 +6827,69 @@ h2 {
 
 .settings-layout {
   gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.settings-nav a {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.settings-nav a:hover {
+  background: var(--soft);
+}
+
+.settings-nav a[aria-current='page'] {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.settings-group:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.settings-group .panel,
+.settings-group .field,
+.settings-group .engagement-section-row {
+  min-width: 0;
+}
+
+.settings-group .section-collapse-btn {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+@media (max-width: 600px) {
+  .settings-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .settings-nav a {
+    min-height: 44px;
+    padding: 5px 3px;
+    font-size: 13px;
+  }
 }
 
 /* --- Print header (rendered on every printable page) --------------------- */

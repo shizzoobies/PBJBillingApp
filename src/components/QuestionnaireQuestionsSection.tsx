@@ -163,7 +163,7 @@ export function QuestionnaireQuestionsSection({
     : []
 
   return (
-    <CollapsibleSection kicker="Proposals" title="Questionnaire" lockable>
+    <CollapsibleSection kicker="Proposals" title="Questionnaire" lockable defaultCollapsed>
       <p className="muted-text" style={{ marginTop: 0 }}>
         What a prospect is asked before a proposal. Add your own follow-up questions below; each
         can be asked only when another question was answered a certain way. Changes apply to

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { ChangePasswordCard } from '../components/ChangePasswordCard'
+import { SettingsNavigation } from '../components/SettingsNavigation'
 import { EmailNotificationPrefsSection } from '../components/EmailNotificationPrefs'
 import { EngagementSectionsSection } from '../components/EngagementSectionsSection'
 import { QuestionnaireQuestionsSection } from '../components/QuestionnaireQuestionsSection'
@@ -135,29 +136,30 @@ export function SettingsPage() {
   return (
     <section className="content-grid settings-layout">
       <header className="client-detail-header">
-        <div>
-          <h1>Settings</h1>
-          <p className="muted-text">
-            Firm branding and details. These appear in the sidebar, login screen, invoices, and
-            printed reports.
-          </p>
-        </div>
-        {savedFlash ? <span className="saved-flash">Saved</span> : null}
+        <h1>Settings</h1>
+        {savedFlash ? <span className="saved-flash" role="status">Saved</span> : null}
       </header>
 
-      <BrandingSection settings={settings} onCommit={commit} />
-      <AddressSection settings={settings} onCommit={commit} />
-      <ContactSection settings={settings} onCommit={commit} />
-      <BusinessSection settings={settings} onCommit={commit} />
-      <ClientDefaultsSection settings={settings} onCommit={commit} />
-      <ProposalPricingSection settings={settings} onCommit={commit} />
-      {/* This card shows the server's reasons when a save is refused, so it gets the refusal. */}
-      <QuestionnaireQuestionsSection settings={settings} onCommit={commitOrThrow} />
-      <EngagementSectionsSection pricing={settings.proposalPricing ?? defaultProposalPricing()} />
-      <AuthenticationSection />
-      <EmailNotificationPrefsSection />
-      <SecuritySection />
-      <ChangePasswordCard userEmail={sessionUser?.email ?? null} />
+      <SettingsNavigation groups={[
+        { id: 'client-defaults', label: 'Client defaults', content: <ClientDefaultsSection settings={settings} onCommit={commit} /> },
+        { id: 'proposals', label: 'Proposals', content: <>
+          <ProposalPricingSection settings={settings} onCommit={commit} />
+          <QuestionnaireQuestionsSection settings={settings} onCommit={commitOrThrow} />
+          <EngagementSectionsSection pricing={settings.proposalPricing ?? defaultProposalPricing()} />
+        </> },
+        { id: 'firm-profile', label: 'Firm profile', content: <>
+          <ContactSection settings={settings} onCommit={commit} />
+          <BrandingSection settings={settings} onCommit={commit} />
+          <AddressSection settings={settings} onCommit={commit} />
+          <BusinessSection settings={settings} onCommit={commit} />
+        </> },
+        { id: 'notifications', label: 'Notifications', content: <EmailNotificationPrefsSection /> },
+        { id: 'security', label: 'Security', content: <>
+          <AuthenticationSection />
+          <SecuritySection />
+          <ChangePasswordCard userEmail={sessionUser?.email ?? null} />
+        </> },
+      ]} />
     </section>
   )
 }
@@ -428,7 +430,7 @@ function BrandingSection({
   onCommit: (patch: Partial<FirmSettings>) => void | Promise<void>
 }) {
   return (
-    <CollapsibleSection kicker="Branding" title="Firm identity" lockable>
+    <CollapsibleSection kicker="Branding" title="Firm identity" lockable defaultCollapsed>
       <div className="form-grid two-col">
         <TextField
           label="Firm name"
@@ -598,7 +600,7 @@ function AddressSection({
   onCommit: (patch: Partial<FirmSettings>) => void | Promise<void>
 }) {
   return (
-    <CollapsibleSection kicker="Address" title="Mailing address" lockable>
+    <CollapsibleSection kicker="Address" title="Mailing address" lockable defaultCollapsed>
       <div className="form-grid two-col">
         <TextField
           label="Address line 1"
@@ -871,7 +873,7 @@ export function ProposalPricingSection({
     `${group} ${service.tier ? `${service.name} ${service.tier}` : service.name}`
 
   return (
-    <CollapsibleSection kicker="Proposals" title="Proposal pricing" lockable>
+    <CollapsibleSection kicker="Proposals" title="Proposal pricing" lockable defaultCollapsed>
       <p className="muted-text" style={{ marginTop: 0 }}>
         Every proposal line is a count from their books × a factor × one of these rates × a
         multiplier. These rates are for proposals only — they are not your team’s bill rates. A
@@ -1245,7 +1247,7 @@ function BusinessSection({
   onCommit: (patch: Partial<FirmSettings>) => void | Promise<void>
 }) {
   return (
-    <CollapsibleSection kicker="Business" title="Tax / business identifiers" lockable>
+    <CollapsibleSection kicker="Business" title="Tax / business identifiers" lockable defaultCollapsed>
       <div className="form-grid two-col">
         <TextField
           label="EIN / Business ID"
