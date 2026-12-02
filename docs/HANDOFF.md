@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-02. Owner Settings is in local review.** The independently releasable Settings build is `41c37453` on `codex/pbj-settings-navigation`. The local review build with the pending QuickBooks category is `7f7344e2` on `codex/pbj-settings-qbo-preview`. Alex wants to try the layout before any deployment. [Approved layout](plans/settings-navigation.md)
+**2026-12-02. Owner Settings navigation is live at `8e0b8a4`.** Brittany can open Client defaults, Proposals, Firm profile, Notifications, or Security from the top of Settings. The signed-in production check covered all five categories. The QuickBooks payroll integration and its Settings category are local on `codex/pbj-qbo-local` and `codex/pbj-settings-qbo-preview`. [Live Settings](https://app.pbjsatime.com/settings)
 
 **2026-12-01. All three December updates are live.** Client Scope and draft requotes shipped at `b5ecb1f`, payroll approvals at `dd2882a`, and annual scope reminders with private review history at `92f404f`. Each release passed live checks before the next push. All three Updates are marked Shipped. The final owner dashboard had zero reviews due for December 1. Two active clients have no recorded service start. The Timesheet client filter and invoice credit edits remain local on `codex/review-brittany-requests`.
 
@@ -1900,6 +1900,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-02. Released the standalone Settings layout.** Alex approved the Settings release and kept QuickBooks local. GitHub Actions deployed `8e0b8a4f` in [run 46956479719](https://github.com/shizzoobies/PBJBillingApp/actions/runs/46956479719). Production health returned the matching commit, healthy Postgres, and maintenance off. The live JavaScript and CSS matched the verified standalone build byte for byte. The authenticated rollout recorded a ready, running Container with zero exits. Historical startup logs returned HTTP 403. The signed-in owner opened all five categories. All three proposal editors started collapsed, and the proposal-pricing shortcut opened the pricing editor. The category menu fit at 360, 768, and 1280 pixels without horizontal page overflow. The live browser recorded zero console errors. Firm settings returned 401 when signed out. The ElevenLabs agent synced the released manifest with 16 tools attached. Production evidence is under `D:\PBJ Accounting Work\settings-nav-evidence`.
 
 Both local Settings builds passed `npm run verify` on December 2. The standalone build passed 12,417 app tests and 55 script tests. The combined preview passed 12,493 app tests and 55 script tests. Browser checks at 360, 768 and 1280 pixels covered fresh collapse defaults, navigation, preserved drafts, and expanded editors without page overflow. Alex's dedicated Chrome review uses a synthetic owner at [local Settings](http://127.0.0.1:4497/settings).
 
