@@ -6887,8 +6887,15 @@ h2 {
   min-inline-size: 0;
 }
 
-.settings-group .engagement-section-trigger select {
+.settings-group .engagement-section-trigger .field {
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
   max-width: 100%;
+}
+
+.settings-group .engagement-section-trigger select {
+  width: 100%;
+  min-width: 0;
 }
 
 @media (max-width: 600px) {
