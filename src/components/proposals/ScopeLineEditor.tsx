@@ -46,4 +46,3 @@ export function ScopeLineEditor({ line, save, remove }: {
     </form>
   )
 }
-

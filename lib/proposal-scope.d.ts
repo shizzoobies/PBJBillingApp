@@ -12,4 +12,3 @@ export function includedScopeServiceIds(original: OriginalScopeLine[] | undefine
 export function scopeComparison(original: OriginalScopeLine[], revised: PricedLine[]): Array<{
   before?: OriginalScopeLine; after?: PricedLine; status: 'Unchanged' | 'Changed' | 'Removed' | 'Added'
 }>
-
