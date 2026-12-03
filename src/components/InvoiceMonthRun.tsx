@@ -20,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -97,6 +98,8 @@ import {
   renderedInvoiceLines,
   withoutEmptyLines,
   retainerCreditLine,
+  retainerCreditAmount,
+  accountCreditWantedCents,
 } from '../../lib/invoice-lines.js'
 import {
   coverageConfirmationPrompt,
@@ -3062,11 +3065,13 @@ function InvoiceLineRow({
   onRemove,
   onModeChange,
   coverage,
+  creditEdit,
   locked = false,
   busy = false,
   blank,
 }: {
   line: PersistedInvoiceLine
+  creditEdit?: { value: string; error: string; disabled: boolean; change: (value: string) => void }
   /** Position in the SAVED array — every edit addresses a line by this. */
   index: number
   /**
@@ -3126,6 +3131,7 @@ function InvoiceLineRow({
    */
   busy?: boolean
 }) {
+  const creditLabelId = useId()
   const mode = normalizeAdhocMode(line.adhocMode)
   // What the hours and rate boxes SHOW while she types (null: show the line's own
   // value). Kept apart from the line so a cleared box can read empty without the
@@ -3430,7 +3436,15 @@ function InvoiceLineRow({
             of the invoice, and rewrites whatever it is sent. An editable box
             there would accept a number and then silently replace it on save.
             The label stays hers. */}
-        <input
+        {creditEdit ? (
+          <label className="field">
+            <span id={creditLabelId}>Credit to apply ($)</span>
+            <input className="input" type="text" inputMode="decimal" value={creditEdit.value}
+              disabled={locked || busy || creditEdit.disabled} onChange={(event) => creditEdit.change(event.target.value)}
+              aria-labelledby={creditLabelId} aria-invalid={Boolean(creditEdit.error)} aria-describedby={creditEdit.error ? `${creditLabelId}-error` : undefined} />
+            {creditEdit.error && <span id={`${creditLabelId}-error`}>{creditEdit.error}</span>}
+          </label>
+        ) : <input
           className="input"
           type="number"
           step="0.01"
@@ -3452,7 +3466,7 @@ function InvoiceLineRow({
               typeof line.rate === 'number')
           }
           onChange={(event) => onChange(index, { amount: Number(event.target.value) })}
-        />
+        />}
       </td>
       <td>
         {/* Not merely disabled: there is no version of this invoice in which a
@@ -3574,6 +3588,8 @@ function InvoiceEditor({
   onDirtyChange: (dirty: boolean) => void
 }) {
   const [lines, setLines] = useState<PersistedInvoiceLine[]>(invoice.lineItems)
+  const [creditInput, setCreditInput] = useState<string | null>(null)
+  const [accountBusy, setAccountBusy] = useState(false)
   const [blurb, setBlurb] = useState(invoice.blurb)
   // Whether the note stays on this invoice alone (the default) or is ALSO kept
   // as the client's note for every future invoice. Per editor, never remembered:
@@ -4144,13 +4160,50 @@ function InvoiceEditor({
   // Choosing Keep is itself an unsaved change whenever it would change what the
   // client keeps - she may be keeping a note that is already on the invoice.
   const keepPending = noteScope === 'keep' && blurb.trim() !== (keptNote ?? '')
+  const accountLine = lines.find((line) => line.kind === 'account_credit') ?? null
+  const canResizeCredit = Boolean(accountLine && !invoice.sentAt && invoice.kind === 'monthly' &&
+    RETAINER_CREDITABLE_STATUSES.has(invoice.status) && !scope.previewMode && !scope.readOnly)
+  const savedCredit = Math.abs(accountLine?.amount ?? 0)
+  const retainerLine = previewLines.find((line) => line.kind === 'retainer_credit')
+  // If a saved invoice used both credits, its retainer fitted in full before
+  // the account credit was drawn. A newly selected retainer has its own total.
+  const heldRetainer = retainer && retainer.id === retainerLine?.retainerInvoiceId
+    ? retainer.total : Math.abs(retainerLine?.amount ?? 0)
+  const retainerAmount = retainerCreditAmount(previewLines, heldRetainer)
+  const creditPreviewLines = canResizeCredit && retainerLine
+    ? previewLines.map((line) => line === retainerLine ? { ...line, amount: retainerAmount } : line)
+    : previewLines
+  const creditLimit = accountCreditWantedCents(creditPreviewLines)
+  const automaticCents = Math.min(Math.round(savedCredit * 100), creditLimit)
+  const editingCredit = canResizeCredit && creditInput !== null
+  const requestedCents = editingCredit ? Math.round(Number(creditInput) * 100) : automaticCents
+  let creditError = ''
+  if (editingCredit) {
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(creditInput) || !Number.isSafeInteger(requestedCents)) {
+      creditError = 'Enter zero or a positive dollar amount with up to two decimal places.'
+    } else if (requestedCents > creditLimit) {
+      creditError = `The adjusted invoice can take up to ${currency.format(creditLimit / 100)}.`
+    }
+  }
+  const creditEdit = canResizeCredit ? {
+    value: creditInput ?? String(automaticCents / 100),
+    disabled: busy || accountBusy,
+    error: creditError,
+    change: (value: string) => {
+      setCreditInput(value)
+      setSaved(false)
+      setRetainerError(null)
+    },
+  } : undefined
   const dirty =
+    (editingCredit && (Boolean(creditError) || requestedCents !== Math.round(savedCredit * 100))) ||
     JSON.stringify(withoutDerivedMarks(lines)) !==
       JSON.stringify(withoutDerivedMarks(invoice.lineItems)) ||
     blurb !== invoice.blurb ||
     keepPending ||
     Object.keys(tagEdits).length > 0
-  const localTotal = previewLines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
+  const localTotal = creditPreviewLines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
+    + (canResizeCredit && !creditError ? savedCredit - requestedCents / 100 : 0)
   // Read off the lines ON SCREEN rather than the saved ones, so deleting the
   // line that is asking clears the block as soon as she does it — the same
   // shared rule the store applies on save, from the same function.
@@ -4210,7 +4263,11 @@ function InvoiceEditor({
   // separation to review it. Original indices travel with the lines, because
   // everything that edits a line addresses it by its position in the saved
   // array; splitting the display must not renumber the data.
-  const numbered = lines.map((line, index) => ({ line, index })).filter(({ line }) => line.kind !== 'advance_request')
+  const numbered = lines.map((line, index) => {
+    if (canResizeCredit && line.kind === 'retainer_credit') return { line: { ...line, amount: retainerAmount }, index }
+    if (canResizeCredit && line.kind === 'account_credit' && !creditError) return { line: { ...line, amount: -requestedCents / 100 }, index }
+    return { line, index }
+  }).filter(({ line }) => line.kind !== 'advance_request')
   // Lines pushed from an earlier month (featreq-40697310) are shown apart, under
   // "Carried forward from <month>", one block per month: they are that month's
   // work, editable like any line, but not this month's hours or ad hoc review.
@@ -4411,7 +4468,6 @@ function InvoiceEditor({
    * the saved invoice, which remounts this editor on the new `updatedAt`. That is
    * why it waits behind unsaved edits (a remount would take them with it).
    */
-  const accountLine = lines.find((line) => line.kind === 'account_credit') ?? null
   const accountCreditOffered =
     invoice.kind === 'monthly' &&
     RETAINER_CREDITABLE_STATUSES.has(invoice.status) &&
@@ -4422,7 +4478,6 @@ function InvoiceEditor({
   // own invoice draws it; a manual Apply leaves it - R-2).
   const [accountBalance, setAccountBalance] = useState<number | null>(null)
   const [accountHeldForLater, setAccountHeldForLater] = useState(0)
-  const [accountBusy, setAccountBusy] = useState(false)
   useEffect(() => {
     if (!accountCreditOffered) return
     let cancelled = false
@@ -4594,6 +4649,7 @@ function InvoiceEditor({
       locked={Boolean(lockMessage)}
       busy={savingDates}
       coverage={coverageFor(line)}
+      creditEdit={line.kind === 'account_credit' ? creditEdit : undefined}
     />
   )
   const hoursLineRow = (
@@ -4852,7 +4908,9 @@ function InvoiceEditor({
       entryId,
       tag: edit.tag,
     }))
+    if (creditError) return
     const result = await onPatch({
+      ...(editingCredit ? { accountCreditCents: requestedCents, expectedUpdatedAt: invoice.updatedAt } : {}),
       lineItems: previewLines,
       blurb,
       ...(entryTags.length > 0 ? { entryTags } : {}),
@@ -4959,6 +5017,7 @@ function InvoiceEditor({
                       locked={Boolean(lockMessage)}
                       busy={savingDates}
                       coverage={coverageFor(line)}
+                      creditEdit={line.kind === 'account_credit' ? creditEdit : undefined}
                       // Ad hoc work keeps its three-way decision inside its
                       // company's block; a scoped line has none, and that absence
                       // is what makes the row scoped.
@@ -5128,7 +5187,7 @@ function InvoiceEditor({
       <InvoiceAdvanceSection invoice={invoice} disabled={Boolean(lockMessage) || dirty || busy || savingDates} onChanged={onInvoiceChanged} />
       {accountLine ? (
         <p className="invoice-run-retainer-note" data-testid="account-credit-applied">
-          Credit applied {currency.format(Math.abs(accountLine.amount))}.
+          {editingCredit || (canResizeCredit && automaticCents !== Math.round(savedCredit * 100)) ? 'Saved credit' : 'Credit applied'} {currency.format(Math.abs(accountLine.amount))}.
           {lockMessage ? null : (
             <>
               {' '}
@@ -5775,7 +5834,7 @@ function InvoiceEditor({
       ) : null}
       <div className="invoice-run-editor-footer">
         <span className="invoice-run-running-total">
-          Total {currency.format(localTotal)}
+          {creditError ? 'Check the credit amount' : `Total ${currency.format(localTotal)}`}
           {dirty ? ' · unsaved' : ''}
         </span>
         <div className="invoice-run-editor-actions">
@@ -5815,7 +5874,7 @@ function InvoiceEditor({
             <button
               type="button"
               className="secondary-action"
-              disabled={busy || savingDates || !dirty}
+              disabled={busy || savingDates || !dirty || Boolean(creditError)}
               onClick={save}
             >
               {saved && !dirty ? 'Saved' : 'Save changes'}

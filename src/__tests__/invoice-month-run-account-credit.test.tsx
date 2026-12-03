@@ -232,13 +232,62 @@ describe('InvoiceMonthRun - Apply credit on account', () => {
     expect(mockUpdate).not.toHaveBeenCalled()
   })
 
-  it('does not let her type the amount of the credit: the server sizes it', async () => {
+  it('saves an exact credit and changed charges together, with the version shown to the owner', async () => {
     mockList.mockResolvedValue([credited()])
     await openEditor()
-    const amounts = await screen.findAllByLabelText('Amount')
-    const creditAmount = amounts.find((input) => (input as HTMLInputElement).value === '-200')
-    expect(creditAmount).toBeDefined()
-    expect(creditAmount).toHaveAttribute('readonly')
+    const credit = await screen.findByLabelText('Credit to apply ($)')
+    fireEvent.change(screen.getAllByLabelText('Amount')[0], { target: { value: '650' } })
+    fireEvent.change(credit, { target: { value: '700' } })
+    expect(screen.getByText('Save changes')).toBeDisabled()
+    fireEvent.change(credit, { target: { value: '175.50' } })
+    expect(screen.getByText(/Total \$474\.50/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1))
+    expect(mockUpdate.mock.calls[0][1]).toMatchObject({
+      accountCreditCents: 17550, expectedUpdatedAt: 'u2', lineItems: [{ amount: 650 }, { kind: 'account_credit' }],
+    })
+  })
+
+  it('protects a credit edit while its save is in flight', async () => {
+    mockList.mockResolvedValue([credited()])
+    let finishSave!: (invoice: PersistedInvoice) => void
+    mockUpdate.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve }))
+    await openEditor()
+    const credit = await screen.findByLabelText('Credit to apply ($)')
+    fireEvent.change(credit, { target: { value: '100' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    expect(credit).toBeDisabled()
+    finishSave(credited({ updatedAt: 'u3' }))
+    await waitFor(() => expect(screen.getByLabelText('Credit to apply ($)')).toBeEnabled())
+  })
+
+  it('shows the automatic cap but refuses an explicitly retyped larger credit', async () => {
+    mockList.mockResolvedValue([credited()])
+    await openEditor()
+    fireEvent.change(screen.getAllByLabelText('Amount')[0], { target: { value: '150' } })
+    const credit = screen.getByLabelText('Credit to apply ($)')
+    expect(credit).toHaveValue('150')
+    expect(screen.getByText(/Total \$0\.00/)).toBeInTheDocument()
+    fireEvent.change(credit, { target: { value: '200' } })
+    expect(credit).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Save changes')).toBeDisabled()
+  })
+
+  it('resizes the retainer before showing the account credit limit and the invoice total', async () => {
+    mockList.mockResolvedValue([credited({ total: 400, lineItems: [
+      { ...hours, amount: 1000 },
+      { kind: 'retainer_credit', label: 'Retainer credit', detail: '', amount: -500 },
+      { ...creditLine, amount: -100, draws: [{ creditId: 'credit-1', amount: 100 }] },
+    ] })])
+    await openEditor()
+    fireEvent.change(screen.getAllByLabelText('Amount')[0], { target: { value: '300' } })
+    const credit = screen.getByLabelText('Credit to apply ($)')
+    expect(credit).toHaveValue('0')
+    expect(screen.getByText(/Total \$0\.00/)).toBeInTheDocument()
+    fireEvent.change(credit, { target: { value: '1' } })
+    expect(screen.getByText('Save changes')).toBeDisabled()
+    fireEvent.change(credit, { target: { value: '0' } })
+    expect(screen.getByText('Save changes')).toBeEnabled()
   })
 
   it('says the refusal beside the buttons and keeps the lines as they were', async () => {

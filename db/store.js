@@ -19603,6 +19603,23 @@ export class AppDataStore {
    */
   async _resolveAccountCredit({ id, current, next, patch, fresh = false }) {
     const none = { spends: false, draws: [], totalCents: 0, notice: null }
+    const requested = patch?.accountCreditCents
+    const resizing = requested !== undefined
+    if (resizing) {
+      if (!Number.isSafeInteger(requested) || requested < 0) {
+        throw new AccountCreditError('Enter a credit amount of zero or more in whole cents.')
+      }
+      if (current.sentAt || !RETAINER_CREDITABLE_STATUSES.has(current.status) ||
+          next.status !== current.status || current.kind !== 'monthly') {
+        throw new AccountCreditError('Adjust credit on an unsent draft or reviewed monthly invoice.')
+      }
+      if (patch.expectedUpdatedAt !== (current.updatedAt ?? null)) throw new InvoiceChangedError()
+      if (!Array.isArray(patch.lineItems) ||
+          !current.lineItems.some((entry) => entry.kind === 'account_credit') ||
+          !next.lineItems.some((entry) => entry.kind === 'account_credit')) {
+        throw new AccountCreditError('Reload the invoice and apply credit on account before adjusting it.')
+      }
+    }
     // A voided invoice holds nothing: its line stays as the record and its draws
     // go back to the credits just by the invoice not being counted any more.
     if (next.status === 'void') return none
@@ -19632,7 +19649,7 @@ export class AppDataStore {
       }
     }
 
-    const isNew = !stored || fresh
+    const isNew = !stored || fresh || resizing
     if (isNew) {
       const client = await this.getClientById(current.clientId)
       if (client?.billToClientId) {
@@ -19655,8 +19672,16 @@ export class AppDataStore {
       credits: ledger,
       invoiceId: id,
       period: current.period,
-      existing: fresh ? null : stored ? stored.draws : line.draws,
+      existing: fresh || resizing ? null : stored ? stored.draws : line.draws,
+      limitCents: requested,
     })
+    if (resizing && plan.totalCents !== requested) {
+      throw new AccountCreditError(`The eligible balance and adjusted invoice charges allow up to $${(plan.totalCents / 100).toFixed(2)} in credit on this invoice.`)
+    }
+    if (resizing && requested === 0) {
+      next.lineItems = next.lineItems.filter((entry) => entry.kind !== 'account_credit')
+      return { ...none, spends: true }
+    }
     if (plan.totalCents === 0) {
       if (isNew) {
         const openCredits = ledger.filter((credit) => !credit.voidedAt && credit.remaining > 0)
@@ -19699,6 +19724,7 @@ export class AppDataStore {
    * sized the line and the lock, and this save is refused whole.
    */
   _assertAccountCreditHolds({ id, current, next, accountWork, ledger }) {
+    if (accountWork.totalCents === 0) return
     const again = planAccountCreditDraws({
       lines: next.lineItems,
       credits: ledger,
@@ -20120,6 +20146,12 @@ export class AppDataStore {
           await dbClient.query('select pg_advisory_xact_lock(hashtext($1))', [
             `account_credit:${current.clientId}`,
           ])
+          if (patch.accountCreditCents !== undefined) {
+            const locked = await dbClient.query('select updated_at from invoices where id = $1 for update', [id])
+            if (!locked.rowCount || isoOrNull(locked.rows[0].updated_at) !== patch.expectedUpdatedAt) {
+              throw new InvoiceChangedError()
+            }
+          }
           this._assertAccountCreditHolds({
             id,
             current,
@@ -20274,6 +20306,9 @@ export class AppDataStore {
       if (!Array.isArray(data.invoices)) data.invoices = []
       const index = data.invoices.findIndex((invoice) => invoice.id === id)
       if (index === -1) return false
+      if (patch.accountCreditCents !== undefined && (data.invoices[index].updatedAt ?? null) !== patch.expectedUpdatedAt) {
+        throw new InvoiceChangedError()
+      }
       if (accountWork.spends) {
         this._assertAccountCreditHolds({
           id,

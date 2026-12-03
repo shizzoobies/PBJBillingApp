@@ -46239,6 +46239,36 @@ describe('credit on account lines (file backend)', () => {
   })
 
   describe('applying credit to an invoice', () => {
+    it('saves adjusted charges and an exact credit together, releasing or drawing only the difference', async () => {
+      await addCredit(500)
+      await seedInvoices([invoiceRow('inv-a')])
+      let invoice = await store.applyAccountCreditToInvoice('inv-a')
+      async function adjust(cents, charge) {
+        invoice = await store.updateInvoice(invoice.id, {
+          lineItems: [hours(charge), lineOf(invoice)],
+          accountCreditCents: cents,
+          expectedUpdatedAt: invoice.updatedAt,
+        })
+      }
+      await adjust(10025, 250)
+      expect(invoice.total).toBe(149.75)
+      expect(await store.accountCreditBalance('c1')).toBe(399.75)
+      await adjust(32550, 450)
+      expect(invoice.total).toBe(124.50)
+      expect(await store.accountCreditBalance('c1')).toBe(174.50)
+      await expect(adjust(50001, 550)).rejects.toThrow(/eligible balance/i)
+      await expect(adjust(12000, 119)).rejects.toThrow(/adjusted invoice/i)
+      await expect(adjust(-1, 300)).rejects.toThrow(/whole cents/i)
+      await expect(store.updateInvoice(invoice.id, {
+        accountCreditCents: 1, lineItems: invoice.lineItems, expectedUpdatedAt: 'stale',
+      })).rejects.toBeInstanceOf(InvoiceChangedError)
+      expect((await byId(invoice.id)).total).toBe(124.50)
+      await adjust(0, 300)
+      expect(invoice.total).toBe(300)
+      expect(lineOf(invoice)).toBeFalsy()
+      expect(await store.accountCreditBalance('c1')).toBe(500)
+    })
+
     it('draws the credit meant for the invoice\'s month first, then the oldest, and records the draws', async () => {
       const old = await addCredit(100)
       const mid = await addCredit(100)

@@ -5152,6 +5152,8 @@ export async function updateInvoiceRequest(
     // owner's billed/courtesy/omitted choice, and a declaration that stops at
     // label/amount would let a future refactor rebuild the array and drop it.
     lineItems?: PersistedInvoiceLine[]
+    accountCreditCents?: number
+    expectedUpdatedAt?: string | null
     blurb?: string
     dueDate?: string
     status?: 'draft' | 'reviewed' | 'void'

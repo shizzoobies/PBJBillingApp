@@ -347,6 +347,7 @@ export function planAccountCreditDraws(args: {
   credits: AccountCreditLedgerEntry[] | null | undefined
   invoiceId?: string | null
   period?: string
+  limitCents?: number
   existing?: AccountCreditDrawInput[] | null
 }): {
   draws: AccountCreditDrawInput[]
