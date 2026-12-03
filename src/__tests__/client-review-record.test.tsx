@@ -36,12 +36,31 @@ describe('private client review record', () => {
     expect(await screen.findByText('Set by an owner.')).toBeVisible()
   })
 
+  it('shows a work date as a reference and requires an owner to enter the signing date', async () => {
+    vi.mocked(getClientScopeReview).mockResolvedValueOnce(review({
+      serviceStart: null, recordedStart: null, suggestedStart: '2026-01-08', dueYear: null,
+    }))
+    vi.mocked(saveClientScopeReview).mockResolvedValueOnce(review({ serviceStart: '2025-12-20' }))
+    render(<ClientReviewRecord clientId="client-1" />)
+    expect(await screen.findByText('Jan 8, 2026')).toBeVisible()
+    const field = screen.getByLabelText('Service start date')
+    const save = screen.getByRole('button', { name: 'Save service start' })
+    expect(field).toHaveValue('')
+    expect(save).toBeDisabled()
+    fireEvent.change(field, { target: { value: '2025-12-20' } })
+    fireEvent.click(save)
+    expect(saveClientScopeReview).toHaveBeenCalledWith('client-1', {
+      id: expect.any(String), kind: 'start', previousStart: null, serviceStart: '2025-12-20',
+    })
+    await screen.findByText('Service start saved.')
+  })
+
   it('preserves a date draft across a conflict and uses the refreshed effective date on retry', async () => {
     vi.mocked(getClientScopeReview).mockResolvedValueOnce(review()).mockResolvedValueOnce(review({ serviceStart: '2025-10-01' }))
     vi.mocked(saveClientScopeReview).mockRejectedValueOnce(new ApiError(409, 'Service start changed.'))
       .mockResolvedValueOnce(review({ serviceStart: '2024-04-14' }))
     render(<ClientReviewRecord clientId="client-1" />)
-    expect(await screen.findByText('From saved service records.')).toBeVisible()
+    expect(await screen.findByText('From the signed engagement.')).toBeVisible()
     const date = screen.getByLabelText('Service start date')
     fireEvent.change(date, { target: { value: '2024-04-14' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save service start' }))
@@ -117,13 +136,30 @@ describe('private client review record', () => {
     expect(calls[1]).toEqual(calls[0])
   })
 
+  it('marks the due year Reviewed in one click and shows the dated history', async () => {
+    vi.mocked(saveClientScopeReview).mockResolvedValueOnce(review({ dueYear: null, history: [{
+      id: 'complete-2026', kind: 'complete', serviceStart: null, year: 2026, note: '',
+      actorId: 'owner', createdAt: '2026-12-03T15:00:00Z',
+    }] }))
+    render(<ClientReviewRecord clientId="client-1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reviewed' }))
+    expect(saveClientScopeReview).toHaveBeenCalledTimes(1)
+    expect(saveClientScopeReview).toHaveBeenCalledWith('client-1', {
+      id: expect.any(String), kind: 'complete', year: 2026,
+    })
+    expect(await screen.findByText('Annual review for 2026 completed')).toBeVisible()
+    expect(screen.getByText('Dec 3, 2026')).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reviewed' })).not.toBeInTheDocument()
+  })
+
   it('records a dated annual completion after confirmation', async () => {
     vi.mocked(saveClientScopeReview).mockResolvedValueOnce(review({ dueYear: null, history: [{
       id: 'complete-2026', kind: 'complete', serviceStart: null, year: 2026, note: 'Reviewed terms.',
       actorId: 'owner', createdAt: '2026-10-01T15:00:00Z',
     }] }))
     render(<ClientReviewRecord clientId="client-1" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Complete 2026 review' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review with a note' }))
     const dialog = screen.getByRole('dialog', { name: 'Complete annual review for 2026?' })
     expect(saveClientScopeReview).not.toHaveBeenCalled()
     fireEvent.change(within(dialog).getByLabelText('Completion note (optional)'), { target: { value: 'Reviewed terms.' } })
@@ -141,7 +177,7 @@ describe('private client review record', () => {
     vi.mocked(getClientScopeReview).mockResolvedValueOnce(review()).mockResolvedValueOnce(review({ dueYear: 2027 }))
     vi.mocked(saveClientScopeReview).mockRejectedValueOnce(new ApiError(409, 'This review has changed.'))
     render(<ClientReviewRecord clientId="client-1" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Complete 2026 review' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review with a note' }))
     const dialog = screen.getByRole('dialog')
     const note = within(dialog).getByLabelText('Completion note (optional)')
     fireEvent.change(note, { target: { value: 'Keep these notes' } })
@@ -151,13 +187,13 @@ describe('private client review record', () => {
     expect(within(dialog).getByRole('button', { name: 'Mark review complete' })).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Complete 2027 review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review with a note' }))
     const newDialog = screen.getByRole('dialog', { name: 'Complete annual review for 2027?' })
     const newNote = within(newDialog).getByLabelText('Completion note (optional)')
     expect(newNote).toHaveValue('')
     fireEvent.change(newNote, { target: { value: 'Notes for 2027 only' } })
     fireEvent.click(within(newDialog).getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Complete 2027 review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review with a note' }))
     expect(newNote).toHaveValue('Notes for 2027 only')
   })
 })

@@ -14,3 +14,7 @@ Use an endpoint-owned event history in Postgres and a matching local file. Exclu
 Show the owner the annual review section throughout December on the firm's calendar, even when no reviews are due. Keep outstanding reviews on the dashboard after December. Link active clients missing a usable start to the existing private review form. In December, let the owner expand a list of other active clients who are still awaiting eligibility, see the date used and its source, and correct a date when the firm's service began earlier than its app records indicate. The December 2 read-only snapshot found 48 active clients. Of those, 46 had first service evidence in 2026 and two lacked a usable start. Zero were due.
 
 Use the existing owner-only route, the same date calculation as the private review form, and the existing service-start correction. Keep private notes and history off the dashboard. Use the dates in the existing review records.
+
+## December 3 correction
+
+A saved owner correction takes precedence over the earliest signed engagement in the firm time zone. Signed and superseded engagements count. Work and expenses can suggest a date for a historical client whose signing date is missing. The annual clock starts once the date is confirmed. The dashboard derives its flags from those sources on each read. An owner can mark a due year Reviewed in one click or include a private completion note. Both use the existing dated, retry-safe history operation.

@@ -43,7 +43,7 @@ describe('annual scope reviews on the dashboard', () => {
           missingStarts: [{ clientId: 'client-clover', name: 'Clover Ridge Dental' }],
           notYetDue: [{
             clientId: 'client-northstar', name: 'Northstar Wellness Co.', serviceStart: '2026-02-12',
-            recordedStart: '2026-04-17', ownerSet: true,
+            recordedStart: null, ownerSet: false,
           }],
         } satisfies ClientScopeReviewRoster) : undefined,
         (path) => path === '/api/clients/client-clover/scope-review' ? Response.json({
@@ -55,8 +55,7 @@ describe('annual scope reviews on the dashboard', () => {
     const roster = within(await screen.findByRole('region', { name: 'Annual scope reviews' }))
     const details = roster.getByText('Check service start dates (1)').closest('details')
     expect(details).not.toHaveAttribute('open')
-    expect(details).toHaveTextContent('Owner-set start Feb 12, 2026')
-    expect(details).toHaveTextContent('Earliest service record Apr 17, 2026')
+    expect(details).toHaveTextContent('First recorded activity Feb 12, 2026')
     expect(details?.querySelector('a')).toHaveAttribute('href', '/clients/client-northstar?tab=scope#client-private-scope-review')
     expect(roster.getByRole('heading', { name: 'Service start needed' })).toBeVisible()
 

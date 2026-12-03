@@ -30973,14 +30973,16 @@ export class AppDataStore {
     for (const client of candidates) {
       if (client.stage !== 'active') continue
       const history = historyByClient.get(client.id) ?? []
-      const { dueYear, serviceStart, recordedStart } = clientScopeReviewDates(client, history, today)
+      const { dueYear, serviceStart, suggestedStart } = clientScopeReviewDates(client, history, today)
       const identity = { clientId: client.id, name: client.name }
       if (dueYear) {
         reviews.push({ ...identity, year: dueYear })
       } else if (decemberYear && !serviceStart) {
-        missingStarts.push(identity)
-      } else if (decemberYear && !history.some((entry) => entry.kind === 'complete' && entry.year >= decemberYear)) {
-        notYetDue.push({ ...identity, serviceStart, recordedStart, ownerSet: history.some((entry) => entry.kind === 'start') })
+        if (suggestedStart) {
+          notYetDue.push({ ...identity, serviceStart: suggestedStart, recordedStart: null, ownerSet: false })
+        } else {
+          missingStarts.push(identity)
+        }
       }
     }
     return { decemberYear, reviews, missingStarts, notYetDue }
@@ -31053,44 +31055,47 @@ export class AppDataStore {
     })
   }
 
-  /** Earliest evidence of service, using actual dates from work, expenses and signed letters. */
+  /** Signed engagements establish the start. Earlier work can help an owner find a missing date. */
   async clientReviewCandidates(clientId = null, runner = this.pool) {
     if (runner) {
       const { rows } = await runner.query(`
         with service_days as (
-          select client_id, min(entry_date) as day from time_entries
+          select client_id, min(entry_date) as day, false as signed from time_entries
             where ($1::text is null or client_id = $1) group by client_id
           union all
-          select client_id, min(date) from reimbursements
+          select client_id, min(date), false from reimbursements
             where ($1::text is null or client_id = $1) group by client_id
           union all
-          select client_id, min((signed_at at time zone $2)::date) from engagements
+          select client_id, min((signed_at at time zone $2)::date), true from engagements
             where status in ('signed','superseded') and signed_at is not null
               and ($1::text is null or client_id = $1) group by client_id
         )
-        select c.id, c.name, c.lifecycle_stage as stage, to_char(min(s.day), 'YYYY-MM-DD') as first_day
+        select c.id, c.name, c.lifecycle_stage as stage,
+          to_char(min(s.day) filter (where not s.signed), 'YYYY-MM-DD') as first_day,
+          to_char(min(s.day) filter (where s.signed), 'YYYY-MM-DD') as signed_day
           from clients c left join service_days s on s.client_id = c.id
           where ($1::text is null or c.id = $1)
           group by c.id, c.name, c.lifecycle_stage order by c.name, c.id`, [clientId, firmTimeZone()])
-      return rows.map(({ id, name, stage, first_day }) => ({ id, name, stage, firstDay: first_day }))
+      return rows.map(({ id, name, stage, first_day, signed_day }) => ({ id, name, stage, firstDay: first_day, signedDay: signed_day }))
     }
     const [data, { engagements }] = await Promise.all([readJson(localDataPath), this._readEngagementFile()])
     const firstDays = new Map()
-    const record = (id, day) => {
-      if (id && (!clientId || clientId === id) && validReviewDay(day) && (!firstDays.has(id) || firstDays.get(id) > day)) {
-        firstDays.set(id, day)
+    const signedDays = new Map()
+    const record = (dates, id, day) => {
+      if (id && (!clientId || clientId === id) && validReviewDay(day) && (!dates.has(id) || dates.get(id) > day)) {
+        dates.set(id, day)
       }
     }
-    for (const row of data.timeEntries ?? []) record(row.clientId, row.date)
-    for (const row of data.reimbursements ?? []) record(row.clientId, row.date)
+    for (const row of data.timeEntries ?? []) record(firstDays, row.clientId, row.date)
+    for (const row of data.reimbursements ?? []) record(firstDays, row.clientId, row.date)
     for (const row of engagements) {
       if (['signed', 'superseded'].includes(row.status) && row.signedAt && Number.isFinite(Date.parse(row.signedAt))) {
-        record(row.clientId, dateOnlyInZone(new Date(row.signedAt)))
+        record(signedDays, row.clientId, dateOnlyInZone(new Date(row.signedAt)))
       }
     }
     return (data.clients ?? []).filter((client) => !clientId || client.id === clientId)
       .map((client) => ({ id: client.id, name: client.name, stage: client.lifecycleStage ?? 'active',
-        firstDay: firstDays.get(client.id) ?? null }))
+        firstDay: firstDays.get(client.id) ?? null, signedDay: signedDays.get(client.id) ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
   }
 

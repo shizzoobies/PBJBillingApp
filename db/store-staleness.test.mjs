@@ -257,13 +257,18 @@ let store
 
 describe('annual scope review roster', () => {
   it('uses the Eastern December boundary and separates due clients from dates the owner can check', async () => {
+    const ledgerPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
+    const originalLedger = existsSync(ledgerPath) ? await readFile(ledgerPath) : null
     const originalAuth = existsSync(localAuthPath) ? await readFile(localAuthPath) : null
     onTestFinished(async () => {
+      if (originalLedger) await writeFile(ledgerPath, originalLedger)
+      else await rm(ledgerPath, { force: true })
       vi.useRealTimers()
       vi.unstubAllEnvs()
       if (originalAuth) await writeFile(localAuthPath, originalAuth)
       else await rm(localAuthPath, { force: true })
     })
+    await writeFile(ledgerPath, '[]')
     vi.stubEnv('FIRM_TIME_ZONE', 'America/New_York')
     await writeFile(localDataPath, JSON.stringify({
       clients: [
@@ -273,7 +278,7 @@ describe('annual scope review roster', () => {
         { id: 'g', name: 'Records this year' }, { id: 'h', name: 'Onboarding', lifecycleStage: 'onboarding' },
       ],
       timeEntries: [
-        { clientId: 'a', date: '2026-09-01' }, { clientId: 'c', date: '2020-05-02' },
+        { clientId: 'a', date: '2023-09-01' }, { clientId: 'c', date: '2020-05-02' },
         { clientId: 'e', date: '2027-01-04' }, { clientId: 'f', date: '2020-05-02' },
         { clientId: 'g', date: '2026-03-02' },
       ],
@@ -282,6 +287,7 @@ describe('annual scope review roster', () => {
     await writeFile(localAuthPath, JSON.stringify({ engagements: [
       { clientId: 'a', status: 'superseded', signedAt: '2025-12-02T01:00:00Z' },
       { clientId: 'b', status: 'void', signedAt: '2023-01-01T12:00:00Z' },
+      { clientId: 'b', status: 'signed', signedAt: '2025-12-20T18:00:00Z' },
     ] }))
     vi.setSystemTime(new Date('2026-12-01T04:59:59Z'))
     expect(await store.getClientScopeReviewRoster()).toEqual({
@@ -293,10 +299,15 @@ describe('annual scope review roster', () => {
       reviews: [{ clientId: 'a', name: 'Returning', year: 2026 }],
       missingStarts: [{ clientId: 'e', name: 'Future record' }, { clientId: 'd', name: 'No evidence' }],
       notYetDue: [
-        { clientId: 'b', name: 'December anniversary', serviceStart: '2025-12-20', recordedStart: '2025-12-20', ownerSet: false },
-        { clientId: 'g', name: 'Records this year', serviceStart: '2026-03-02', recordedStart: '2026-03-02', ownerSet: false },
+        { clientId: 'g', name: 'Records this year', serviceStart: '2026-03-02', recordedStart: null, ownerSet: false },
       ],
     })
+    expect(await store.getClientScopeReview('a')).toMatchObject({ serviceStart: '2025-12-01', recordedStart: '2025-12-01' })
+    expect(await store.getClientScopeReview('g')).toMatchObject({ serviceStart: null, suggestedStart: '2026-03-02' })
+    await store.saveClientScopeReview('g', {
+      id: '00000000-0000-4000-8000-000000000012', kind: 'start', serviceStart: '2026-03-02', previousStart: null,
+    }, 'owner')
+    expect((await store.getClientScopeReviewRoster()).notYetDue).toEqual([])
     expect(await store.getClientScopeReview('e')).toMatchObject({ serviceStart: null, recordedStart: null })
     expect((await store.getClientScopeReviewRoster('2026-12-20')).reviews.map((row) => row.clientId)).toEqual(['b', 'a'])
     expect(await store.getClientScopeReviewRoster('2027-01-01')).toEqual({
@@ -313,10 +324,11 @@ describe('annual scope review roster', () => {
     store.pool = {
       query: async (sql) => {
         if (sql.includes('with service_days')) return { rows: [
-          { id: 'a', name: 'Completed', stage: 'active', first_day: '2025-08-01' },
-          { id: 'b', name: 'Corrected', stage: 'active', first_day: '2026-03-04' },
+          { id: 'a', name: 'Completed', stage: 'active', signed_day: '2025-08-01' },
+          { id: 'b', name: 'Corrected', stage: 'active', signed_day: '2024-03-04' },
           { id: 'c', name: 'Initial start unknown', stage: 'active', first_day: null },
-          { id: 'd', name: 'Older client', stage: 'active', first_day: '2025-11-07' },
+          { id: 'd', name: 'Older client', stage: 'active', first_day: '2020-01-01', signed_day: '2025-11-07' },
+          { id: 'e', name: 'Historical work only', stage: 'active', first_day: '2020-04-03', signed_day: null },
         ] }
         expect(sql).toContain("where kind in ('start', 'complete')")
         expect(sql).not.toMatch(/\b(note|actor_id|created_at)\b/)
@@ -330,9 +342,7 @@ describe('annual scope review roster', () => {
       decemberYear: 2026,
       reviews: [{ clientId: 'd', name: 'Older client', year: 2026 }],
       missingStarts: [{ clientId: 'c', name: 'Initial start unknown' }],
-      notYetDue: [
-        { clientId: 'b', name: 'Corrected', serviceStart: '2026-03-01', recordedStart: '2026-03-04', ownerSet: true },
-      ],
+      notYetDue: [{ clientId: 'e', name: 'Historical work only', serviceStart: '2020-04-03', recordedStart: null, ownerSet: false }],
     })
   })
 })
@@ -64956,14 +64966,14 @@ describe('private client scope review history', () => {
     }))
     const get = () => store.getClientScopeReview('a', today)
     const save = (input) => store.saveClientScopeReview('a', input, actor, today)
-    expect(await get()).toEqual({ serviceStart: '2026-09-01', recordedStart: '2026-09-01', dueYear: null, history: [] })
+    expect(await get()).toEqual({ serviceStart: null, recordedStart: null, suggestedStart: '2026-09-01', dueYear: null, history: [] })
     expect(await store.getClientScopeReview('does-not-exist', today)).toBeNull()
 
-    const correction = { id: actionId(1), kind: 'start', serviceStart: '2025-11-01', previousStart: '2026-09-01' }
+    const correction = { id: actionId(1), kind: 'start', serviceStart: '2025-11-01', previousStart: null }
     const competing = { ...correction, id: actionId(2), serviceStart: '2025-10-01' }
     const [firstDate, secondDate] = await Promise.allSettled([save(correction), save(competing)])
     expect(firstDate).toMatchObject({ status: 'fulfilled', value: {
-      serviceStart: '2025-11-01', recordedStart: '2026-09-01', dueYear: 2026,
+      serviceStart: '2025-11-01', recordedStart: null, dueYear: 2026,
     } })
     expect(secondDate).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
     expect((await save(correction)).history).toHaveLength(1)
@@ -65013,7 +65023,7 @@ describe('private client scope review history', () => {
     const query = async (sql, params) => {
       statements.push(sql.trim())
       if (sql.includes('with service_days')) {
-        return { rows: [{ id: 'a', name: 'Review client', stage: 'active', first_day: '2025-09-01' }] }
+        return { rows: [{ id: 'a', name: 'Review client', stage: 'active', signed_day: '2025-09-01' }] }
       }
       if (sql.includes('insert into client_scope_review_events')) {
         const [id, , kind, serviceStart, year, note, actorId, createdAt] = params

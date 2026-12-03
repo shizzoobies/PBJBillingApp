@@ -70,16 +70,13 @@ export function AnnualScopeReminders() {
           {roster.notYetDue.length ? (
             <details>
               <summary>Check service start dates ({roster.notYetDue.length})</summary>
-              <p>Open a client to correct their start date if service began earlier.</p>
+              <p>Open a client to confirm the engagement signing date. The date shown is the earliest work or expense on file.</p>
               <ul>
-                {roster.notYetDue.map(({ clientId, name, serviceStart, recordedStart, ownerSet }) => (
+                {roster.notYetDue.map(({ clientId, name, serviceStart }) => (
                   <li key={clientId}>
                     <Link to={clientReviewLink(clientId)}>{name}</Link>
-                    {' · '}{ownerSet ? 'Owner-set start ' : 'Earliest service record '}
+                    {' · First recorded activity '}
                     <time dateTime={serviceStart}>{formatStart(serviceStart)}</time>
-                    {ownerSet && recordedStart && recordedStart !== serviceStart ? (
-                      <> · Earliest service record <time dateTime={recordedStart}>{formatStart(recordedStart)}</time></>
-                    ) : null}
                   </li>
                 ))}
               </ul>

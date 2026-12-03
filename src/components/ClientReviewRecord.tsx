@@ -6,7 +6,7 @@ import './ClientReviewRecord.css'
 
 const noteLimit = 2000
 type ActionKind = ClientScopeReviewAction['kind']
-type Notice = { kind: ActionKind; message: string }
+type Notice = { kind: ActionKind; message: string; inDialog: boolean }
 type StartDraft = { value: string; previousStart: string | null }
 
 function dateLabel(value: string) {
@@ -56,7 +56,7 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
     return () => controller.abort()
   }, [clientId, reload])
 
-  async function save(action: ClientScopeReviewAction) {
+  async function save(action: ClientScopeReviewAction, inDialog = false) {
     if (actionPending.current || stale) return
     actionPending.current = true
     setSaving(action.kind)
@@ -100,7 +100,7 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
           setLoadError('Could not refresh the record. Reload it before saving again.')
         }
       }
-      setNotice({ kind: action.kind, message })
+      setNotice({ kind: action.kind, message, inDialog })
     } finally {
       actionPending.current = false
       setSaving(null)
@@ -142,11 +142,13 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
             <h4>Service start and annual review</h4>
             <p>{review.serviceStart ? (
               <>Service started <time dateTime={review.serviceStart}>{dateLabel(review.serviceStart)}</time>.{' '}
-                <span className="muted-text">{startIsExplicit ? 'Set by an owner.' : 'From saved service records.'}</span>
+                <span className="muted-text">{startIsExplicit ? 'Set by an owner.' : 'From the signed engagement.'}</span>
               </>
+            ) : review.suggestedStart ? (
+              <>First recorded work or expense: <time dateTime={review.suggestedStart}>{dateLabel(review.suggestedStart)}</time>. Enter the engagement signing date below.</>
             ) : 'No service start date is on file. Set one to track annual reviews.'}</p>
             {startIsExplicit && review.recordedStart && review.recordedStart !== review.serviceStart ? (
-              <p className="muted-text">Earliest date in service records{' '}
+              <p className="muted-text">First engagement signed{' '}
                 <time dateTime={review.recordedStart}>{dateLabel(review.recordedStart)}</time>.
               </p>
             ) : null}
@@ -171,12 +173,16 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
                 {saving === 'start' ? 'Saving…' : 'Save service start'}
               </button>
             </form>
+            {notice?.kind === 'complete' && !notice.inDialog ? <p role="alert" className="auth-error">{notice.message}</p> : null}
             {notice?.kind === 'start' ? <p role="alert" className="auth-error">{notice.message}</p> : null}
             {dueYear !== null ? (
               <div className="client-review-form">
                 <p>Annual review for {dueYear} is due.</p>
+                <button type="button" className="primary-action" disabled={disabled} onClick={() => void save({ kind: 'complete', year: dueYear })}>
+                  Reviewed
+                </button>
                 <button type="button" className="secondary-action" disabled={disabled} onClick={() => openCompletion(dueYear)}>
-                  Complete {dueYear} review
+                  Review with a note
                 </button>
               </div>
             ) : review.serviceStart ? <p>No annual review is due.</p> : null}
@@ -218,7 +224,7 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
               event.preventDefault()
               if (completionYear !== null && !cycleChanged) {
                 const text = completionNote.trim()
-                void save({ kind: 'complete', year: completionYear, ...(text ? { note: text } : {}) })
+                void save({ kind: 'complete', year: completionYear, ...(text ? { note: text } : {}) }, true)
               }
             }}>
               <h4 id={dialogId}>Complete annual review for {completionYear}?</h4>
@@ -229,7 +235,7 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
                   aria-labelledby={`${dialogId}-note-label`}
                   onChange={(event) => setCompletionNote(event.target.value)} />
               </label>
-              {notice?.kind === 'complete' ? <p role="alert" className="auth-error">{notice.message}</p> : null}
+              {notice?.kind === 'complete' && notice.inDialog ? <p role="alert" className="auth-error">{notice.message}</p> : null}
               {cycleChanged ? <p role="status">This review is no longer due. Close this dialog to see the updated record.</p> : null}
               {stale && loadError ? (
                 <button type="button" className="secondary-action" onClick={reloadRecord}>Reload review record</button>

@@ -402,6 +402,7 @@ export type Package = {
  * workspace payload, fetched by the Proposals pages themselves.
  */
 export type ClientScopeReview = {
+  suggestedStart?: string
   serviceStart: string | null
   recordedStart: string | null
   dueYear: number | null
