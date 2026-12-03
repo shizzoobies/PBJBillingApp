@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-03. Timesheet filtering, editable invoice credits, and the Client Scope correction are live.** The final deployment is `dcbc3a62`. All three Updates are Shipped and the voice agent has the revised instructions. The production roster returned 28 reviews due, zero start dates to check and zero missing starts. In Clients > Scope, an owner can select **Reviewed** to record completion or **Review with a note** to add context. QuickBooks payroll stays local. See section 5 for the release checks.
+
 **2026-12-02. The December review list and Client Scope updates are live.** The dashboard shipped at `307a598`, followed by Client Scope at `74ca20f`. Both tickets are Shipped. The live dashboard counted zero reviews due, two missing service start dates, and 46 dates to check. In a client's Scope tab, the owner can record an earlier original proposal and compare a draft requote with its original service lines. QuickBooks payroll stays local on `codex/pbj-qbo-local`. [Client Scope plan](plans/client-scope-review.md)
 
 **2026-12-02. Owner Settings navigation is live at `8e0b8a4`.** Brittany can open Client defaults, Proposals, Firm profile, Notifications, or Security from the top of Settings. The signed-in production check covered all five categories. The QuickBooks payroll integration and its Settings category are local on `codex/pbj-qbo-local` and `codex/pbj-settings-qbo-preview`. [Live Settings](https://app.pbjsatime.com/settings)
@@ -1902,6 +1904,10 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-03. Three releases deployed and verified in sequence.** Timesheet client filtering (`featreq-6af711bd`, `9200a00f`) showed 16h 42m across Allison's 13 November entries for Cooper & Cooper. Invoice Credits (`featreq-3ea00e9d`, `57ded494`) lets an owner change the amount on an unsent monthly invoice with existing applied credit. A rolled-back Postgres drill checked reducing, increasing and clearing a credit and rejected excess amounts and stale edits. Client Scope (`featreq-7bb22543`, `dcbc3a62`) cleared 20 previously flagged owner-saved dates and preserved 28 due reviews. The temporary-client drill verified a single dated completion, a safe retry and next December's eligibility. No client records or balances were changed during verification.
+
+All three runs passed CI and matched production health, authenticated rollout history and published asset checksums. Browser checks exercised the published builds with isolated data at 360, 768 and 1280 pixels. The signed-in Chrome session was unavailable. At 360 pixels the existing invoice table still scrolls horizontally, and the credit input fits. Cloudflare returned 403 for historical startup logs. Voice sync completed for each release and all three tracker rows are Shipped.
 
 **2026-12-02. Released and verified the two returned requests individually.** For `featreq-7bb22543`, the signed-in owner dashboard showed all 48 active clients across its three groups. Expanding the 46 dates to check worked by keyboard, and a missing-date link opened the correct client's private review form. The release passed 12,421 app tests and 55 script tests. The ticket was marked Shipped before the second push. [Dashboard deployment](https://github.com/shizzoobies/PBJBillingApp/actions/runs/46980335168)
 
