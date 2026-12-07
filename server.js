@@ -1,3 +1,4 @@
+import { servePbjPublicPage } from './lib/pbj-public-pages.js'
 import { handleFeedbackAttachmentRoute } from './lib/feedback-attachment-routes.js'
 import { createAttachmentStorage } from './lib/feedback-storage.js'
 import { createReadStream, existsSync } from 'node:fs'
@@ -3807,6 +3808,7 @@ const server = createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`)
     const normalizedPath = decodeURIComponent(requestUrl.pathname)
+    if (servePbjPublicPage(normalizedPath, request.method, response)) return
 
     if (normalizedPath === '/health') {
       // `stripe` names which money mode this process is running in. It exists

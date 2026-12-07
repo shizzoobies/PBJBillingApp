@@ -771,6 +771,8 @@ Sidebar: **My Week** (under Operations for the owner; after Delayed for the team
 
 ## Settings (owner only)
 
+PB&J Time and Billing publishes its Terms of Use at https://app.pbjsatime.com/legal/terms and its Privacy Policy at https://app.pbjsatime.com/legal/privacy. The QuickBooks reconnect and disconnection pages at /qbo/reconnect and /qbo/disconnected are public help pages. Live QuickBooks payroll syncing is off. An owner can sign in to PB&J or contact support@pbjsa.com from those pages.
+
 Use the categories at the top of Settings to open Client defaults, Proposals, Firm profile, Notifications or Security. A visit to Settings opens Client defaults. Proposal pricing, the questionnaire, engagement sections, branding, mailing address and tax identifiers start collapsed. Use the arrow beside a section title to expand it. The browser remembers your choice, and switching categories keeps your unfinished edits during that visit.
 
 - Firm identity: name, tagline, logo upload (shows in sidebar, login, invoices, printed reports), brand color (sidebar background), sidebar text color, active-section color. A contrast guard auto-corrects illegible color combinations.
