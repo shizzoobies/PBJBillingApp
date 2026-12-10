@@ -117,6 +117,7 @@ import {
 import { createPendingActionStore } from './lib/pending-actions.js'
 import { capacity, clientProfitability, deadlines, timeSummary } from './lib/firm-analytics.js'
 import { buildMemoryDigest, safeEqual, verifyElevenLabsSignature } from './lib/voice.js'
+import { canLogEmployeeReview, isEmployeeReview, payrollOnlyReviewEntry } from './lib/employee-review-time.js'
 import { buildClientRecap, buildMasterRecap, recapMonths } from './lib/client-recap.js'
 import {
   isMaintenanceMode,
@@ -2076,7 +2077,10 @@ function readCoverageFields(payload) {
  * derivative records (checklists, templates, time entries, plans) that
  * reference those clients. Owners get the data unchanged.
  */
-function scopeAppDataForSession(session, data) {
+function scopeAppDataForSession(session, data, readPrivateReview = false) {
+  if (!readPrivateReview && (data.timeEntries ?? []).some(isEmployeeReview)) {
+    data = { ...data, timeEntries: (data.timeEntries ?? []).map(payrollOnlyReviewEntry) }
+  }
   if (session.user.role === 'owner') return data
   const allowedClientIds = visibleClientIdSet(session, data)
   const me = session.user.id
@@ -6215,6 +6219,7 @@ const server = createServer(async (request, response) => {
         ? periodParam
         : currentPeriod(periodType, todayIso())
       const includeFinancials = session.user.role === 'owner'
+      const includeEmployeeReview = canLogEmployeeReview(session.user, session.user.id) && request.headers['x-preview-mode'] !== '1' && !request.headers['x-preview-as']
       const { billRateVersions, costRateVersions } = await loadRateVersions(session)
       const salesTaxRecord = includeFinancials
         ? await appDataStore.getSalesTaxRecord(clientId, period)
@@ -6261,6 +6266,7 @@ const server = createServer(async (request, response) => {
         for (const sub of masterSubs) {
           const subRecap = buildClientRecap(data, {
             clientId: sub.id,
+            includeEmployeeReview,
             periodType,
             period,
             today: todayIso(),
@@ -6311,6 +6317,7 @@ const server = createServer(async (request, response) => {
         : []
       const recap = buildClientRecap(data, {
         clientId,
+        includeEmployeeReview,
         periodType,
         period,
         today: todayIso(),
@@ -11389,7 +11396,9 @@ const server = createServer(async (request, response) => {
         // Payroll review's week rows ride the FILE backend's whole-file read
         // (with the full copies of denied entries): never served here, to
         // anyone. The page reads them through GET /api/payroll-weeks.
-        const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data)
+        const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data,
+          canLogEmployeeReview(session.user, session.user.id) && !requestUrl.searchParams.get('previewAs') &&
+          request.headers['x-preview-mode'] !== '1' && !request.headers['x-preview-as'])
         // THE PERSON'S LOCKED WEEKS (payroll approvals ship 3): a small DERIVED,
         // read-only list, never stored in the workspace and never carried by the
         // bulk save (the PUT below throws a copy away; `payrollWeekApprovals` is
@@ -11786,22 +11795,31 @@ const server = createServer(async (request, response) => {
           typeof payload?.category === 'string' && payload.category.trim()
             ? payload.category
             : 'General'
+        const reviewTime = isEmployeeReview({ category })
+        if (reviewTime && !canLogEmployeeReview(session.user, employeeId)) {
+          sendJson(response, 403, { error: 'Only the firm owner can log employee work review on her own timesheet.' })
+          return
+        }
+        if (reviewTime && (isAdministrative || !clientId || payload?.groupId || payload?.groupClientIds?.length)) {
+          sendJson(response, 400, { error: 'Choose one client for employee work review.' })
+          return
+        }
         const description = typeof payload?.description === 'string' ? payload.description : ''
-        const billable = isAdministrative ? false : Boolean(payload?.billable)
+        const billable = isAdministrative || reviewTime ? false : Boolean(payload?.billable)
         // Ad hoc: a one-off request outside the client's scoped work. Anyone
         // logging time may flag their own; the owner corrects it at review.
         // Administrative time has no client to be out of scope OF, so it can
         // never be ad hoc — the same shape as `billable` on the line above.
-        const isAdhoc = isAdministrative ? false : Boolean(payload?.isAdhoc)
+        const isAdhoc = isAdministrative || reviewTime ? false : Boolean(payload?.isAdhoc)
         const taskIdRaw = payload?.taskId
-        const taskId = isAdministrative
+        const taskId = isAdministrative || reviewTime
           ? null
           : typeof taskIdRaw === 'string' && taskIdRaw.trim()
             ? taskIdRaw.trim()
             : null
         // Free-text task name — only kept when there's no checklist task and the
         // entry is client-bound (not admin). Length-capped.
-        const taskLabel =
+        const taskLabel = reviewTime ? 'Employee work review' :
           !isAdministrative && !taskId && typeof payload?.taskLabel === 'string' && payload.taskLabel.trim()
             ? payload.taskLabel.trim().slice(0, 200)
             : undefined
@@ -11920,9 +11938,9 @@ const server = createServer(async (request, response) => {
         // would show it to this person: a team member's own entry for a client
         // they can no longer see stays hidden here too.
         const answerTimerAlreadyLogged = (existing) => {
-          const visible =
-            session.user.role === 'owner' ||
-            isTimeEntryVisibleToScope(existing, session.user.id, visibleClientIdSet(session, allData))
+          const visible = (!isEmployeeReview(existing) || canLogEmployeeReview(session.user, existing.employeeId)) &&
+            (session.user.role === 'owner' ||
+              isTimeEntryVisibleToScope(existing, session.user.id, visibleClientIdSet(session, allData)))
           sendJson(response, 409, {
             error: 'timer_already_logged',
             message: TIMER_ALREADY_LOGGED_MESSAGE,
@@ -12088,7 +12106,7 @@ const server = createServer(async (request, response) => {
         // nobody, so nobody is told it "needs approval".
         if (entryMethod === 'manual' && ownTime) {
           const client = (allData.clients ?? []).find((c) => c.id === clientId)
-          const clientLabel = isAdministrative ? 'Administrative' : client?.name ?? 'a client'
+          const clientLabel = reviewTime ? 'Internal work' : isAdministrative ? 'Administrative' : client?.name ?? 'a client'
           const employee = (allData.employees ?? []).find((e) => e.id === employeeId)
           await appDataStore.recordActivity(
             employeeId,
@@ -12632,6 +12650,10 @@ const server = createServer(async (request, response) => {
         sendJson(response, 404, { error: 'Time entry not found' })
         return
       }
+      if (isEmployeeReview(entry) && !canLogEmployeeReview(session.user, entry.employeeId)) {
+        sendJson(response, 403, { error: 'Only the firm owner can change her employee work review time.' })
+        return
+      }
       if (entrySignature(entry) !== signature) {
         sendJson(response, 409, { error: ENTRY_CHANGED_MESSAGE })
         return
@@ -12657,6 +12679,11 @@ const server = createServer(async (request, response) => {
         return
       }
       const { entryId, signatures, note } = checked.value
+      const target = await appDataStore.getTimeEntry(entryId)
+      if (isEmployeeReview(target)) {
+        sendJson(response, 400, { error: 'The firm owner manages her private review time on her own timesheet.' })
+        return
+      }
       const owner = await appDataStore.getTeamMember(session.user.id)
       let result
       try {
@@ -12979,6 +13006,11 @@ const server = createServer(async (request, response) => {
         return
       }
 
+      if (isEmployeeReview(entry) && !canLogEmployeeReview(session.user, entry.employeeId)) {
+        sendJson(response, 403, { error: 'Only the firm owner can change her employee work review time.' })
+        return
+      }
+
       // ---- Approve ----
       if (action === 'approve') {
         if (request.method !== 'POST') {
@@ -13038,6 +13070,11 @@ const server = createServer(async (request, response) => {
           }
         }
         const payload = await readJsonBody(request)
+        if (isEmployeeReview(entry) && (payload?.billable === true || payload?.isAdhoc === true ||
+            Boolean(payload?.isAdministrative) || payload?.taskId || (payload?.clientId !== undefined && !payload.clientId) || (payload?.employeeId && payload.employeeId !== entry.employeeId))) {
+          sendJson(response, 400, { error: 'Employee work review must stay nonbillable and on the firm owner’s timesheet.' })
+          return
+        }
         // An edit may not empty a required field that was filled in: blanking
         // the detail on an entry that had one is refused with the same message
         // the create path uses. Legacy rows saved before the rule (blank

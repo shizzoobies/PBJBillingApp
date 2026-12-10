@@ -1,3 +1,4 @@
+import { EMPLOYEE_REVIEW, canLogEmployeeReview } from '../lib/employee-review-time.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BrowserRouter,
@@ -1883,7 +1884,8 @@ function App() {
       // Whether this was a one-off outside the client's scope — ticked on the
       // timer panel while it ran, so the answer travels with the stop.
       // Administrative time never carries it (the server agrees).
-      isAdhoc: !isAdministrative && Boolean(timer.isAdhoc),
+      isAdhoc: !isAdministrative && !timer.isEmployeeReview && Boolean(timer.isAdhoc),
+      ...(timer.isEmployeeReview && !isAdministrative ? { category: EMPLOYEE_REVIEW } : {}),
       // Local start day (see the group path above) — never the UTC day.
       date: localDateOnly(timer.startedAt),
       // Seconds-precise (min 1 second). The server recomputes this from the
@@ -1894,8 +1896,8 @@ function App() {
       endAt: session.endAt,
       sessions: [session],
       // Administrative time is never billable; the server enforces this too.
-      billable: !isAdministrative,
-      taskId: timer.taskId ?? null,
+      billable: !isAdministrative && !timer.isEmployeeReview,
+      taskId: timer.isEmployeeReview ? null : timer.taskId ?? null,
       // The task box keeps what was typed verbatim so it can be edited mid-run;
       // trim it here, on the way to the entry.
       taskLabel: timer.taskId ? undefined : timer.taskLabel?.trim() || undefined,
@@ -4360,6 +4362,7 @@ function App() {
   // Fast "does this task have a pending edit?" lookup for the card badge.
   const pendingTaskEditChecklistIds = new Set(pendingTaskEdits.map((edit) => edit.checklistId))
 
+  const visibleTimer = timer?.isEmployeeReview && (previewMode || !canLogEmployeeReview(sessionUser, timer.employeeId)) ? null : timer
   const contextValue: AppContextValue = {
     data,
     sessionUser,
@@ -4382,8 +4385,8 @@ function App() {
     setBillingPeriod,
     reportPeriod,
     setReportPeriod,
-    timer,
-    timerElapsed: timer ? formatTimeFromMs(now - timer.startedAt) : '0:00',
+    timer: visibleTimer,
+    timerElapsed: visibleTimer ? formatTimeFromMs(now - visibleTimer.startedAt) : '0:00',
     startTimer,
     updateTimer,
     cancelTimer,

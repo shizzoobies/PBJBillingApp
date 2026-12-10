@@ -25,6 +25,7 @@
  * which tab opens.
  */
 
+import { isEmployeeReview } from '../../lib/employee-review-time.js'
 import type { Checklist, TimeEntry } from './types'
 import { deriveChecklistStatus } from './utils'
 
@@ -151,7 +152,7 @@ export function summarizeClientMonthTime(
   let billableMinutes = 0
   let entryCount = 0
   for (const entry of entries) {
-    if (entry.clientId !== clientId) continue
+    if (entry.clientId !== clientId || isEmployeeReview(entry)) continue
     if (!entry.date.startsWith(month)) continue
     entryCount += 1
     trackedMinutes += entry.minutes

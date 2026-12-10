@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { canLogEmployeeReview } from '../../lib/employee-review-time.js'
 import { useAppContext } from '../AppContext'
 import { buildClientRecapCsv, clientRecapCsvFilename } from '../lib/clientRecapCsv'
 import { downloadCsv } from '../lib/csv'
@@ -141,16 +142,24 @@ const MASTER_NOT_ROLLED_UP: ReadonlyArray<{ label: string; reason: string }> = [
   },
 ]
 
+function RecapTable({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+      <table className="report-table">{children}</table>
+    </div>
+  )
+}
+
 export function ClientRecapPage() {
-  const { visibleClients } = useAppContext()
-  const [clientId, setClientId] = useState('')
+  const { visibleClients, sessionUser, previewMode } = useAppContext()
+  const [clientId, setClientId] = useState(() => new URLSearchParams(window.location.search).get('clientId') ?? '')
   /**
    * Retired clients are kept OUT of the picker until she asks for them
    * (featreq-60f24838): "I want to be able to recap old clients but not on a
    * regular basis." The recap of an inactive client still loads — the server
    * takes any client id — so this is a default, not a prohibition.
    */
-  const [includeInactive, setIncludeInactive] = useState(false)
+  const [includeInactive, setIncludeInactive] = useState(() => Boolean(clientId && visibleClients.some((client) => client.id === clientId && isInactiveClient(client))))
   const [periodType, setPeriodType] = useState<ClientRecapPeriodType>('month')
   const [period, setPeriod] = useState(() => currentReviewPeriod('month'))
   const [recap, setRecap] = useState<ClientRecap | null>(null)
@@ -204,6 +213,17 @@ export function ClientRecapPage() {
       cancelled = true
     }
   }, [effectiveClientId, periodType, period])
+
+  const followedScopeLink = useRef(false)
+  useEffect(() => {
+    if (!followedScopeLink.current && !loading && recap?.employeeReview && window.location.hash === '#employee-work-review') {
+      const section = document.getElementById('employee-work-review')
+      if (section) {
+        section.scrollIntoView?.()
+        followedScopeLink.current = true
+      }
+    }
+  }, [loading, recap])
 
   const changePeriodType = (next: ClientRecapPeriodType) => {
     setPeriodType(next)
@@ -550,6 +570,20 @@ export function ClientRecapPage() {
               <p className="muted-text">No tasks due this period.</p>
             )}
           </section>
+          {!previewMode && canLogEmployeeReview(sessionUser, sessionUser?.id) && recap.employeeReview ? (
+            <section className="panel recap-card" id="employee-work-review" aria-labelledby="employee-work-review-title">
+              <h3 id="employee-work-review-title">Employee work review</h3>
+              <p className="muted-text">Your private, nonbillable review time for this period. These hours and costs are excluded from the client totals and CSV.</p>
+              {recap.employeeReview.count === 0 ? <p>No employee work review logged this period.</p> : (
+                <dl>
+                  <dt>Review hours</dt><dd>{hrs(recap.employeeReview.minutes / 60)}</dd>
+                  <dt>{recap.employeeReview.unratedMinutes > 0 ? 'Known labor cost' : 'Labor cost'}</dt>
+                  <dd>{recap.employeeReview.unratedMinutes === recap.employeeReview.minutes ? 'Unavailable' : money(recap.employeeReview.knownCost)}</dd>
+                  {recap.employeeReview.unratedMinutes > 0 ? <><dt>Hours without a pay rate</dt><dd>{hrs(recap.employeeReview.unratedMinutes / 60)}</dd></> : null}
+                </dl>
+              )}
+            </section>
+          ) : null}
         </>
       ) : null}
     </section>
@@ -619,7 +653,7 @@ export function MasterNotRolledUpCard() {
   return (
     <section className="panel recap-card">
       <h3>Not rolled up</h3>
-      <table className="report-table">
+      <RecapTable label="Figures excluded from the combined recap">
         <thead>
           <tr>
             <th>Figure</th>
@@ -636,7 +670,7 @@ export function MasterNotRolledUpCard() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </RecapTable>
     </section>
   )
 }
@@ -721,7 +755,7 @@ export function TimeAndHoursCard({
       ) : null}
 
       {time.byRole.length > 0 ? (
-        <table className="report-table">
+        <RecapTable label="Time and hours by team member">
           <thead>
             <tr>
               <th>Team member</th>
@@ -826,7 +860,7 @@ export function TimeAndHoursCard({
               ) : null}
             </tr>
           </tbody>
-        </table>
+        </RecapTable>
       ) : (
         <p className="muted-text">No time logged this period.</p>
       )}
@@ -879,7 +913,7 @@ export function ProfitabilityCard({
   return (
     <section className="panel recap-card">
       <h3>Profitability</h3>
-      <table className="report-table">
+      <RecapTable label="Profitability comparison">
         <thead>
           <tr>
             <th>Profit</th>
@@ -904,7 +938,7 @@ export function ProfitabilityCard({
             </td>
           </tr>
         </tbody>
-      </table>
+      </RecapTable>
 
       {/* The definitions, on screen, because a profit figure nobody can restate
           is a figure nobody trusts. */}

@@ -3770,6 +3770,7 @@ export type SalesTaxFigures = {
   updatedAt: string | null
 }
 export type ClientRecap = {
+  employeeReview?: { minutes: number; knownCost: number; unratedMinutes: number; count: number }
   /** `billingMode` is null on a billing master — it has no billing machinery
    *  of its own, and a copy of some sub's would be an invented fact. */
   client: { id: string; name: string; billingMode: string | null }

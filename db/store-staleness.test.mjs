@@ -798,6 +798,49 @@ describe('bulk save staleness guard (file backend)', () => {
  * table's durations on each save (confirmed in production: 501 of 673
  * session-backed rows stored round(session-sum) instead of the exact value).
  */
+describe('employee review workspace protection', () => {
+  const category = 'employee-work-review'
+  const staff = {id:'emp-patrice',name:'Brittany',role:'owner'}
+  const row = {id:'private', employeeId:staff.id,clientId:'c1',date:'2026-12-08',description:'Private review',minutes:15,category, billable:false, taskLabel:'Employee work review'}
+  const payload = () => workspace({employees:[staff],timeEntries:[{...row,category:'General',description:'redacted',clientId:'',isAdministrative:true}, {...row,id:'forged'}]})
+  it('file: dedicated capture survives an omitted or redacted workspace row, and cannot be retagged on invoices', async () => {
+    await store.write(workspace({employees:[staff],timeEntries:[]}))
+    await store.createTimeEntry(row)
+    expect((await store.getTimeEntry(row.id)).category).toBe(category)
+    await store.write(payload())
+    expect((await store.read()).timeEntries).toHaveLength(1)
+    expect(await store.getTimeEntry(row.id)).toMatchObject(row)
+    const tags = await store._entryTagContext([row.id],{clientId:'c1'})
+    expect(tags.entries.size).toBe(0)
+    await store.write(workspace({employees:[staff],timeEntries:[]}))
+    expect(await store.getTimeEntry(row.id)).toMatchObject(row)
+  })
+  it('Postgres: restores the database row under the workspace table lock and checks category before tagging', async () => {
+    const inner=fakePostgres()
+    const queries=[]
+    const query=async (sql, params) => {
+      const clean=String(sql).replace(/\s+/g,' ').trim()
+      queries.push(clean)
+      if (clean==='select to_jsonb(t) as stored from time_entries t where category = $1') {
+        expect(params).toEqual([category])
+        return {rows:[{stored:{id:row.id,user_id:staff.id,client_id:'c1',entry_date:row.date,minutes:15,category,description:row.description,billable:false,task_label:row.taskLabel}}]}
+      }
+      return inner.pool.query(sql,params)
+    }
+    const client={query,release(){}}
+    const pg=postgresStore({...inner,pool:{connect:async()=>client,query}})
+    await pg.write(payload())
+    const rows=insertedRows(inner.statements,'time_entries')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({id:'private',client_id:'c1',description:row.description,category,billable:false})
+    const saved=queries.findIndex((sql)=>sql.includes('where category = $1'))
+    expect(saved).toBeGreaterThan(queries.indexOf(BULK_SAVE_LOCK_SQL))
+    expect(saved).toBeLessThan(queries.findIndex((sql)=>/^delete from time_entries/i.test(sql)))
+    await pg._entryTagContext([row.id],{clientId:'c1'})
+    expect(queries.some((sql)=>sql.includes('and category <> $2'))).toBe(true)
+  })
+})
+
 describe('time entry minutes precision (file backend)', () => {
   const entriesFrom = (persisted) =>
     Object.fromEntries(persisted.timeEntries.map((entry) => [entry.id, entry.minutes]))
@@ -22976,7 +23019,8 @@ describe('updateInvoice entryTags statement shape (postgres branch)', () => {
     const updates = fake.matching(/^update time_entries/i)
     expect(updates).toHaveLength(1)
     expect(updates[0].text).toMatch(/set billable = \$2, is_adhoc = \$3/)
-    expect(updates[0].params).toEqual([['t1'], true, true, ['c1'], '2026-08'])
+    expect(updates[0].text).toContain('and category <> $6')
+    expect(updates[0].params).toEqual([['t1'], true, true, ['c1'], '2026-08', 'employee-work-review'])
     // Between the BEGIN and the COMMIT — the lines and the hours commit
     // together or not at all.
     expect(fake.indexOf(/^BEGIN$/i)).toBeGreaterThanOrEqual(0)
@@ -64775,7 +64819,7 @@ describe('Payroll approvals ship 3: Approve week and the week lock (featreq-2f5e
       undoPayrollDenial: [/_assertPayrollUnlocked\(/, /assertFileWeeksUnlocked\(/],
       // Script-only, but it consults the lock like every other writer.
       approveTimeEntries: [/_withPayrollTx\(/, /assertFileWeeksUnlocked\(/],
-      write: [/restoreLockedWeekEntries\(safeTimeEntries/, /restoreLockedWeekEntries\([\s\S]*?lockedKeysOnDisk/],
+      write: [/restoreLockedWeekEntries\(timeEntriesToInsert/, /restoreLockedWeekEntries\([\s\S]*?lockedKeysOnDisk/],
       // The approve itself: it WRITES the week as locked, under the person's lock, and refuses a week that already is.
       approvePayrollWeek: [/_lockPayrollPeople\(/, /LOCKED_STATUSES\.includes\(row\.status\)\) throw new PayrollWeekError\(409, PAYROLL_ALREADY_APPROVED_MESSAGE/],
     }

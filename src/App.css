@@ -9749,6 +9749,10 @@ button.repeating-task-toggle-pill {
   border-color: var(--line-strong);
 }
 
+.recap-card {
+  min-width: 0;
+}
+
 .recap-card h3 {
   margin: 0 0 12px;
 }

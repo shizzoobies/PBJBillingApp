@@ -111,7 +111,7 @@ describe('each action checks its body on the server and refuses a changed entry'
 
   it('no read of the workspace carries the week rows: not the staff read, not the owner read (file backend)', () => {
     expect(server).toContain('    payrollWeekApprovals: undefined,')
-    expect(server).toContain('const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data)')
+    expect(server).toContain('const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data,')
     expect(server).toContain('sendJson(response, 200, served, {')
   })
 

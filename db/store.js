@@ -1,3 +1,4 @@
+import { EMPLOYEE_REVIEW, isEmployeeReview, restoreEmployeeReviewTime } from '../lib/employee-review-time.js'
 import { FeedbackAttachmentLedger, FEEDBACK_ATTACHMENT_SCHEMA, withFeedbackLock } from './feedback-attachments.js'
 import { existsSync } from 'node:fs'
 import { buildCreditStatement } from '../lib/invoice-credit-statement.js'
@@ -11627,7 +11628,13 @@ export class AppDataStore {
           [LOCKED_STATUSES],
         )
         const lockedKeys = new Set(lockedWeekRows.rows.map((item) => weekKey(item.user_id, item.week_start)))
-        let timeEntriesToInsert = safeTimeEntries
+        const savedReviewTime = await client.query(
+          'select to_jsonb(t) as stored from time_entries t where category = $1',
+          [EMPLOYEE_REVIEW],
+        )
+        let timeEntriesToInsert = restoreEmployeeReviewTime(
+          safeTimeEntries, savedReviewTime.rows.map((item) => mapStoredTimeEntryJson(item.stored)), validClientIds,
+        )
         if (lockedKeys.size > 0) {
           const lockedStored = await client.query(
             `select to_jsonb(t) as stored
@@ -11639,7 +11646,7 @@ export class AppDataStore {
           const stored = lockedStored.rows.map((item) => mapStoredTimeEntryJson(item.stored))
           const known = new Set(stored.map((entry) => entry.id))
           // A row the payload moves INTO a locked week: where is it stored now?
-          const landing = safeTimeEntries.filter((entry) => !known.has(entry.id) && lockedKeys.has(entryWeekKey(entry)))
+          const landing = timeEntriesToInsert.filter((entry) => !known.has(entry.id) && lockedKeys.has(entryWeekKey(entry)))
           if (landing.length > 0) {
             const homes = await client.query(
               `select to_jsonb(t) as stored from time_entries t where id = any($1::text[])`,
@@ -11647,7 +11654,7 @@ export class AppDataStore {
             )
             stored.push(...homes.rows.map((item) => mapStoredTimeEntryJson(item.stored)))
           }
-          const restored = restoreLockedWeekEntries(safeTimeEntries, stored, lockedKeys)
+          const restored = restoreLockedWeekEntries(timeEntriesToInsert, stored, lockedKeys)
           if (restored.invalid.length > 0) throw new PayrollWeekError(400, INVALID_SAVE_DATE_MESSAGE)
           timeEntriesToInsert = restored.entries
           const line = restoreLogLine(restored.differed)
@@ -12616,6 +12623,12 @@ export class AppDataStore {
         ...(Array.isArray(previous?.payrollWeekApprovals)
           ? { payrollWeekApprovals: previous.payrollWeekApprovals }
           : {}),
+      }
+
+      if (Array.isArray(toPersist.timeEntries) || (previous?.timeEntries ?? []).some(isEmployeeReview)) {
+        toPersist = { ...toPersist, timeEntries: restoreEmployeeReviewTime(
+          toPersist.timeEntries ?? [], (previous?.timeEntries ?? []).filter(isEmployeeReview), fileValidClientIds,
+        ) }
       }
 
       // THE WEEK LOCK AND THE BULK SAVE (file twin of the restore in the
@@ -19775,8 +19788,8 @@ export class AppDataStore {
       const runner = dbClient ?? this.pool
       const found = await runner.query(
         `select id, client_id, to_char(entry_date, 'YYYY-MM-DD') as entry_date
-           from time_entries where id = any($1::text[])`,
-        [ids],
+           from time_entries where id = any($1::text[]) and category <> $2`,
+        [ids, EMPLOYEE_REVIEW],
       )
       // The invoice's own client and its subs in one read — the billing mode
       // says whether this panel exists on this invoice at all, and the sub ids
@@ -19806,7 +19819,7 @@ export class AppDataStore {
     return {
       entries: new Map(
         (workspace.timeEntries ?? [])
-          .filter((entry) => wanted.has(entry.id))
+          .filter((entry) => wanted.has(entry.id) && !isEmployeeReview(entry))
           .map((entry) => [entry.id, { clientId: entry.clientId ?? '', date: entry.date ?? '' }]),
       ),
       allowedClientIds: new Set([
@@ -20271,8 +20284,9 @@ export class AppDataStore {
                   set billable = $2, is_adhoc = $3, updated_at = now()
                 where id = any($1::text[])
                   and client_id = any($4::text[])
-                  and to_char(entry_date, 'YYYY-MM') = $5`,
-              [entryIds, flags.billable, flags.isAdhoc, taggedClientIds, current.period],
+                  and to_char(entry_date, 'YYYY-MM') = $5
+                  and category <> $6`,
+              [entryIds, flags.billable, flags.isAdhoc, taggedClientIds, current.period, EMPLOYEE_REVIEW],
             )
           }
         }

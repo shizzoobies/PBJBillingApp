@@ -1148,6 +1148,8 @@ export type WeeklySubmission = {
 }
 
 export type TimeEntry = {
+  /** Redacted, read-only row provided for payroll to other authorized viewers. */
+  payrollOnly?: boolean
   id: string
   employeeId: string
   /**
@@ -2265,6 +2267,7 @@ export type TimerState = {
   taskLabel?: string
   /** Administrative / internal timing — no client or task. */
   isAdministrative?: boolean
+  isEmployeeReview?: boolean
   /** Timing a one-off request outside the client's scoped work — see `TimeEntry.isAdhoc`. */
   isAdhoc?: boolean
   /**

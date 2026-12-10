@@ -114,6 +114,7 @@ import {
   type ScopeTag,
   type ScopeTagEdits,
 } from '../../lib/invoice-scope-retag.js'
+import { isEmployeeReview } from '../../lib/employee-review-time.js'
 import { InvoiceScopePanel } from './InvoiceScopePanel'
 import {
   carriedForwardTitle,
@@ -1177,7 +1178,7 @@ export function InvoiceMonthRun({
         clients,
         entries: timeEntries.filter(
           (entry) =>
-            owning.has(entry.clientId) && String(entry.date ?? '').startsWith(invoice.period),
+            !isEmployeeReview(entry) && owning.has(entry.clientId) && String(entry.date ?? '').startsWith(invoice.period),
         ),
         employees,
         billRateVersions,

@@ -14,6 +14,7 @@ import {
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ClientEngagementsCard } from '../components/ClientEngagementsCard'
+import { canLogEmployeeReview, isEmployeeReview } from '../../lib/employee-review-time.js'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
 import { ClientReviewRecord } from '../components/ClientReviewRecord'
 import { ClientSignedDocuments } from '../components/ClientSignedDocuments'
@@ -197,7 +198,7 @@ export function ClientNotesSection({ clientId }: { clientId: string }) {
 export function ClientDetailPage() {
   const { clientId } = useParams<{ clientId: string }>()
   const navigate = useNavigate()
-  const { data, ownerMode, previewMode, updateClient, deleteClient, setClientLifecycle, dataRefreshCount } =
+  const { data, ownerMode, previewMode, sessionUser, updateClient, deleteClient, setClientLifecycle, dataRefreshCount } =
     useAppContext()
   const [assignedTeamError, setAssignedTeamError] = useState('')
   // Whether the shared "Track time" modal is open for this client.
@@ -687,6 +688,9 @@ export function ClientDetailPage() {
 
       {activeSection === 'scope' && ownerMode && !previewMode ? (
         <div className="client-tab-panel" id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
+          {!previewMode && canLogEmployeeReview(sessionUser, sessionUser?.id) ? (
+            <p><Link to={`/client-recap?clientId=${encodeURIComponent(client.id)}#employee-work-review`}>View employee work review hours and cost</Link></p>
+          ) : null}
           <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} />
           <ClientReviewRecord
             key={`review-${client.id}`}
@@ -802,7 +806,7 @@ function ClientTimeBody({
   const entries = useMemo(
     () =>
       data.timeEntries
-        .filter((entry) => entry.clientId === client.id)
+        .filter((entry) => !isEmployeeReview(entry) && entry.clientId === client.id)
         .slice()
         .sort(
           (left, right) =>
@@ -2833,7 +2837,7 @@ function MonthlyInvoiceEstimate({
     // Same fallback the Client Recap uses: with nobody assigned in a role, whoever
     // logged time on this client this month prices it.
     loggedEmployeeIds: (data.timeEntries ?? [])
-      .filter((entry) => entry.clientId === client.id && entry.date.startsWith(period))
+      .filter((entry) => !isEmployeeReview(entry) && entry.clientId === client.id && entry.date.startsWith(period))
       .map((entry) => entry.employeeId),
   })
   if (estimate.basis === 'none') {

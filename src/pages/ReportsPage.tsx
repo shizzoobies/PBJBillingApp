@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, Printer } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
+import { isEmployeeReview } from '../../lib/employee-review-time.js'
 import { useAppContext } from '../AppContext'
 import { PrintHeader } from '../components/PrintHeader'
 import { downloadCsv } from '../lib/csv'
@@ -203,7 +204,8 @@ export function ReportsPage() {
     employees: employeesForNameLookup,
   })
 
-  const billingPeriodEntries = data.timeEntries.filter((entry) =>
+  const ordinaryEntries = data.timeEntries.filter((entry) => !entry.payrollOnly && !isEmployeeReview(entry))
+  const billingPeriodEntries = ordinaryEntries.filter((entry) =>
     isInBillingPeriod(entry, billingPeriod),
   )
   const billingPeriodLabel = getBillingPeriodLabel(billingPeriod)
@@ -351,7 +353,7 @@ export function ReportsPage() {
         activeClientCount={activeClientCount}
         billingPeriod={billingPeriod}
         billingPeriodEntries={billingPeriodEntries}
-        allTimeEntries={data.timeEntries}
+        allTimeEntries={ordinaryEntries}
         billingPeriodLabel={billingPeriodLabel}
         checklists={data.checklists}
         taskRows={taskReportRows}

@@ -9,6 +9,7 @@ import {
   TimerReset,
   Trash2,
 } from 'lucide-react'
+import { EMPLOYEE_REVIEW, canLogEmployeeReview, isEmployeeReview } from '../../lib/employee-review-time.js'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useAppContext } from '../AppContext'
 import { ReportPeriodControl } from '../components/ReportPeriodControl'
@@ -317,6 +318,7 @@ export function TimePage() {
       // Carry a custom task name across the resume so the task box isn't blank.
       taskLabel: entry.taskId ? undefined : entry.taskLabel,
       isAdministrative: Boolean(entry.isAdministrative),
+      isEmployeeReview: isEmployeeReview(entry),
       resumeEntryId: entry.id,
     })
   }
@@ -417,7 +419,7 @@ export function TimePage() {
         </div>
       </div>
 
-      {manualOpen ? (
+      {manualOpen && !inputsDisabled ? (
         <ManualEntryModal
           activeEmployeeId={activeEmployeeId}
           clients={timeTrackingClients}
@@ -745,6 +747,7 @@ export function TimeCapture({
   // Out-of-scope one-off work. Only the compose-state copy; while a timer runs
   // the answer lives on the timer itself — see `shownAdhoc`.
   const [isAdhoc, setIsAdhoc] = useState(false)
+  const [reviewWork, setReviewWork] = useState(false)
   const [busy, setBusy] = useState(false)
   const [stopError, setStopError] = useState('')
   // Stop & log found this timer saved already: not an error, nothing to fix,
@@ -850,6 +853,8 @@ export function TimeCapture({
   const shownGroupIds = isRunning ? timer?.groupClientIds ?? [] : groupClientIds
   const shownDescription = isRunning ? timer?.description ?? '' : description
   const shownEmployeeId = isRunning ? timer?.employeeId ?? employeeId : employeeId
+  const canReview = !previewMode && !shownAdmin && !shownGroupMode && canLogEmployeeReview({ id: activeEmployeeId, role }, shownEmployeeId)
+  const shownReview = canReview && (isRunning ? Boolean(timer?.isEmployeeReview) : reviewWork)
   const shownTaskLabel = isRunning ? timer?.taskLabel ?? '' : taskLabel
   // What the task box shows: an attached task reads back as its real title,
   // anything else as the free text that will be saved as `taskLabel`.
@@ -933,7 +938,8 @@ export function TimeCapture({
       taskLabel:
         !isAdministrative && !effectiveTaskId && taskLabel.trim() ? taskLabel.trim() : undefined,
       isAdministrative,
-      isAdhoc: !isAdministrative && isAdhoc,
+      isAdhoc: !isAdministrative && !shownReview && isAdhoc,
+      ...(shownReview ? { isEmployeeReview: true, taskId: null, taskLabel: 'Employee work review' } : {}),
     })
   }
 
@@ -953,7 +959,7 @@ export function TimeCapture({
       clientId: timer.clientId ?? '',
       groupClientIds: timer.groupClientIds ?? [],
       taskId: timer.taskId ?? '',
-      taskLabel: timer.taskLabel ?? '',
+      taskLabel: timer.isEmployeeReview ? 'Employee work review' : timer.taskLabel ?? '',
       description: timer.description ?? '',
     }).missing
   }, [timer])
@@ -984,6 +990,7 @@ export function TimeCapture({
     setTaskLabel('')
     setIsAdministrative(false)
     setIsAdhoc(false)
+    setReviewWork(false)
     setBillTo('single')
     setGroupClientIds([])
     setStopAttempted(false)
@@ -1126,7 +1133,17 @@ export function TimeCapture({
             own line at your rate instead of disappearing into the month's
             hours, and the owner decides per line what to do with it. Can be
             ticked mid-run — the answer rides on the timer to the stop. */}
-        {!shownAdmin ? (
+        {canReview && !timer?.resumeEntryId ? (
+          <label className="check-row full-span">
+            <input type="checkbox" checked={shownReview} disabled={inputsDisabled} onChange={(event) => {
+              const checked = event.target.checked
+              if (isRunning) onUpdateTimer({ isEmployeeReview: checked, isAdhoc: false, taskId: null, taskLabel: checked ? 'Employee work review' : '' })
+              else { setReviewWork(checked); setIsAdhoc(false) }
+            }} />
+            <span>Employee work review (nonbillable)</span>
+          </label>
+        ) : null}
+        {!shownAdmin && !shownReview ? (
           <label className="check-row full-span">
             <input
               checked={shownAdhoc}
@@ -1167,11 +1184,11 @@ export function TimeCapture({
             <label className="field full-span">
               <span>Task</span>
               <TaskPickField
-                value={shownTaskText}
+                value={shownReview ? 'Employee work review' : shownTaskText}
                 options={taskOptions}
                 datalistId="time-timer-task-options"
                 placeholder="Pick a task or type your own"
-                disabled={inputsDisabled}
+                disabled={inputsDisabled || shownReview}
                 onTyped={(typed) => void handleTaskTyped(typed)}
               />
               {fieldPrompt('task')}
@@ -1216,11 +1233,11 @@ export function TimeCapture({
             <label className="field">
               <span>Task</span>
               <TaskPickField
-                value={shownTaskText}
+                value={shownReview ? 'Employee work review' : shownTaskText}
                 options={taskOptions}
                 datalistId="time-timer-task-options"
                 placeholder="Pick a task or type your own"
-                disabled={inputsDisabled}
+                disabled={inputsDisabled || shownReview}
                 onTyped={(typed) => void handleTaskTyped(typed)}
               />
               {fieldPrompt('task')}
@@ -1364,6 +1381,7 @@ export function ManualEntryModal({
   const [taskLabel, setTaskLabel] = useState('')
   const [isAdministrative, setIsAdministrative] = useState(false)
   const [isAdhoc, setIsAdhoc] = useState(false)
+  const [reviewWork, setReviewWork] = useState(false)
   const [reason, setReason] = useState('')
   const [submitError, setSubmitError] = useState('')
   const [submitPending, setSubmitPending] = useState(false)
@@ -1446,6 +1464,9 @@ export function ManualEntryModal({
   // full duration to each. No separate "split later" step.
   const groupMode = canGroup && billTo === 'group' && !isAdministrative
 
+  const canReview = !isAdministrative && !groupMode && canLogEmployeeReview({ id: activeEmployeeId, role }, effectiveEmployeeId)
+  const useReviewTime = canReview && reviewWork
+
   // The group's task: one name every share carries, so the reports say what the
   // work was instead of "Unassigned". A checklist task belongs to one client, so
   // the box offers the firm's standard tasks plus free typing. Held apart from
@@ -1511,7 +1532,7 @@ export function ManualEntryModal({
       clientId: isAdministrative ? '' : groupMode ? groupClientIds[0] : effectiveClientId,
       groupId: groupMode ? 'split-across-clients' : '',
       taskId: isAdministrative || groupMode ? '' : effectiveTaskId,
-      taskLabel: isAdministrative || groupMode ? '' : taskLabel,
+      taskLabel: useReviewTime ? 'Employee work review' : isAdministrative || groupMode ? '' : taskLabel,
       description,
     })
     if (requiredFields.error) {
@@ -1598,13 +1619,14 @@ export function ManualEntryModal({
         date: startLocal.slice(0, 10),
         minutes: totalMinutes,
         description: description.trim(),
-        billable: isAdministrative ? false : billable,
-        isAdhoc: isAdministrative ? false : isAdhoc,
+        billable: !isAdministrative && !useReviewTime && billable,
+        isAdhoc: !isAdministrative && !useReviewTime && isAdhoc,
         taskId: isAdministrative ? null : effectiveTaskId || null,
         // Sent whenever no real task is attached (see the timer form) — the old
         // zero-tasks gate silently dropped every custom name.
         taskLabel:
           !isAdministrative && !effectiveTaskId && taskLabel.trim() ? taskLabel.trim() : undefined,
+        ...(useReviewTime ? { category: EMPLOYEE_REVIEW, taskId: null, taskLabel: 'Employee work review' } : {}),
         entryMethod: 'manual',
         manualReason: reason.trim(),
         startAt: localInputToIso(startLocal),
@@ -1744,7 +1766,13 @@ export function ManualEntryModal({
               {/* Same position and rule as the timer panel: offered on any
                   client time, including a group block (every slice inherits
                   it), and never on administrative time. */}
-              {!isAdministrative ? (
+              {canReview ? (
+                <label className="check-row full-span">
+                  <input type="checkbox" checked={useReviewTime} onChange={(event) => { setReviewWork(event.target.checked); setIsAdhoc(false) }} />
+                  <span>Employee work review (nonbillable)</span>
+                </label>
+              ) : null}
+              {!isAdministrative && !useReviewTime ? (
                 <label className="check-row full-span">
                   <input
                     checked={isAdhoc}
@@ -1871,7 +1899,8 @@ export function ManualEntryModal({
                   <label className="field">
                     <span>Task</span>
                     <TaskPickField
-                      value={shownTaskText}
+                      value={useReviewTime ? 'Employee work review' : shownTaskText}
+                      disabled={useReviewTime}
                       options={taskOptions}
                       datalistId="time-manual-task-options"
                       placeholder="Pick a task or type your own"
@@ -1880,7 +1909,8 @@ export function ManualEntryModal({
                   </label>
                   <label className="check-row full-span">
                     <input
-                      checked={billable}
+                      disabled={useReviewTime}
+                      checked={!useReviewTime && billable}
                       onChange={(event) => setBillable(event.target.checked)}
                       type="checkbox"
                     />
@@ -2843,7 +2873,7 @@ export function TimeEntryRow({
   // Pending and rejected entries are always editable; approved entries stay
   // editable until the month is locked. So a locked month is the only blocker.
   // A week locked for payroll (approved or paid) is read only for everyone, owners included.
-  const canEdit = !locked && !payrollLock
+  const canEdit = !entry.payrollOnly && !locked && !payrollLock
   // Resume / Add-time stay inside the approval pipeline (pending or rejected),
   // and only make sense for entries that already track sessions.
   const canResumeOrAdd =
@@ -3140,6 +3170,7 @@ export function TimeEntryRow({
               <span>Team member</span>
               <select
                 className="input"
+                disabled={isEmployeeReview(entry)}
                 value={reassignTo}
                 onChange={(event) => setReassignTo(event.target.value)}
               >
@@ -3153,6 +3184,7 @@ export function TimeEntryRow({
           ) : null}
           <label className="check-row">
             <input
+              disabled={isEmployeeReview(entry)}
               checked={editIsAdmin}
               type="checkbox"
               onChange={(event) => {
@@ -3204,7 +3236,7 @@ export function TimeEntryRow({
                 <select
                   className="input"
                   value={editTaskId}
-                  disabled={!editClientId}
+                  disabled={!editClientId || isEmployeeReview(entry)}
                   onChange={(event) => setEditTaskId(event.target.value)}
                 >
                   <option value="">No specific task</option>
@@ -3322,6 +3354,7 @@ export function TimeEntryRow({
           </label>
           <label className="check-row">
             <input
+              disabled={isEmployeeReview(entry)}
               checked={billable}
               type="checkbox"
               onChange={(event) => setBillable(event.target.checked)}
@@ -3330,7 +3363,7 @@ export function TimeEntryRow({
           </label>
           {/* Hidden on administrative time, which has no client to be outside
               the scope of — the same rule the create path and server apply. */}
-          {!editIsAdmin ? (
+          {!editIsAdmin && !isEmployeeReview(entry) ? (
             <label className="check-row">
               <input
                 checked={isAdhoc}
@@ -3355,7 +3388,7 @@ export function TimeEntryRow({
                 the same `canEdit` gate that opened this form. On an entry that
                 is ALREADY part of a split it reopens that split with its
                 current distribution instead of starting a new one. */}
-            {!editIsAdmin && entry.clientId ? (
+            {!editIsAdmin && entry.clientId && !isEmployeeReview(entry) ? (
               <button
                 className="secondary-action"
                 type="button"
@@ -3495,6 +3528,7 @@ export function TimeEntryRow({
           {entry.entryMethod === 'manual' ? <ManualBadge /> : null}
           {/* Visible without opening the editor: this is the flag that decides
               how the time is billed, so it should not take a click to see. */}
+          {isEmployeeReview(entry) ? <span className="adhoc-chip">Employee work review</span> : null}
           {entry.isAdhoc ? <span className="adhoc-chip">Ad hoc</span> : null}
           {taskTitle ? <span className="task-chip">Task: {taskTitle}</span> : null}
         </div>
@@ -3529,7 +3563,7 @@ export function TimeEntryRow({
                 time — and on a slice of an existing split it becomes the way
                 back IN: it reopens that split with the clients and amounts it
                 currently has, rather than starting a fresh one from this slice. */}
-            {entry.clientId && !entry.isAdministrative ? (
+            {entry.clientId && !entry.isAdministrative && !isEmployeeReview(entry) ? (
               <button
                 type="button"
                 className="link-action"
