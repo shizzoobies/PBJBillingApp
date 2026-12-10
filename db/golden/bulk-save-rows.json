@@ -607,6 +607,7 @@
         "period_coverage_start": "2026-02-01",
         "period_coverage_end": "2026-02-28",
         "period_coverage_anchor_due": "2026-03-31",
+        "retained_opening": null,
         "created_at": {
           "$date": "2026-03-05T16:00:00.000Z"
         },
@@ -638,6 +639,7 @@
         "period_coverage_start": null,
         "period_coverage_end": null,
         "period_coverage_anchor_due": null,
+        "retained_opening": null,
         "created_at": {
           "$date": "2026-03-05T16:00:00.000Z"
         },
@@ -1340,6 +1342,7 @@
         "period_coverage_start": "",
         "period_coverage_end": "",
         "period_coverage_anchor_due": "",
+        "retained_opening": "",
         "created_at": "",
         "updated_at": "<now()>"
       },

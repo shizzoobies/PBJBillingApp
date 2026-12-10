@@ -319,6 +319,7 @@ import {
 } from './lib/note-edit-permission.js'
 import { checklistMonthLabel, periodLabelFromDates } from './lib/checklist-period-label.js'
 import { inactiveClientIds } from './lib/recurring-gate.js'
+import { retainedOpening, openingExists } from './lib/retained-opening.js'
 import {
   approvalDenial,
   deletionTargetStillExists,
@@ -2130,7 +2131,15 @@ function scopeAppDataForSession(session, data, readPrivateReview = false) {
   // clients this member is assigned to. See `isTemplateVisibleToScope`.
   const checklistTemplates = (data.checklistTemplates ?? []).filter((template) =>
     isTemplateVisibleToScope(template, allowedClientIds),
-  )
+  ).map(template => {
+    // Active case history is used server-side for handoffs and owner-only Case
+    // detail. Staff only need the upcoming opening on their visible client.
+    if (!template.retainedOpening) return template
+    const {priorCases: _history, ...opening} = template.retainedOpening
+    void _history
+    if (opening.source && opening.source.clientId !== template.clientId) return {...template,retainedOpening:null}
+    return {...template,retainedOpening:opening}
+  })
   const timeEntries = (data.timeEntries ?? []).filter((entry) =>
     isTimeEntryVisibleToScope(entry, me, allowedClientIds),
   )
@@ -21195,7 +21204,9 @@ const server = createServer(async (request, response) => {
       }
       let updated
       try {
-        updated = await appDataStore.matchTemplateToPlanCadence(matchPlanCadenceMatch[1], planId)
+        updated = payload.preview === true
+          ? await appDataStore.matchTemplateToPlanCadence(matchPlanCadenceMatch[1],planId,{preview:true})
+          : await appDataStore.matchTemplateToPlanCadence(matchPlanCadenceMatch[1], planId)
       } catch (error) {
         if (error instanceof PlanCadenceMatchError) {
           sendJson(response, 409, { error: error.reason, message: error.message })
@@ -21207,7 +21218,7 @@ const server = createServer(async (request, response) => {
         sendJson(response, 404, { error: 'Template not found' })
         return
       }
-      broadcastDataChanged()
+      if (payload.preview !== true) broadcastDataChanged()
       sendJson(response, 200, updated)
       return
     }
@@ -21348,7 +21359,8 @@ const server = createServer(async (request, response) => {
         // task the schedule itself would not: a repeating task that is switched
         // off, or one for a client who is no longer active. (The owner keeps
         // the wider button on the Repeating list, as before.)
-        if (!template.active) {
+        const held = retainedOpening(template)
+        if (!template.active && (!held || openingExists(held,[data.checklists,data.recycledChecklists]) || (dueDate && dueDate !== held.dueDate && dueDate !== held.cycleDate))) {
           sendJson(response, 409, {
             error: 'This repeating task is switched off, so it cannot be started. Ask an owner to turn it on.',
           })

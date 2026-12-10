@@ -138,7 +138,8 @@ describe('POST /api/checklist-templates/:id/generate for a team member', () => {
     const generateAt = text.indexOf(
       'appDataStore.generateChecklistFromTemplateResult(templateId, { dueDate, next })',
     )
-    const offAt = text.indexOf('if (!template.active) {')
+    const offAt = text.indexOf('if (!template.active && (!held || openingExists(held,')
+    expect(text).toContain('dueDate !== held.dueDate && dueDate !== held.cycleDate')
     const retiredAt = text.indexOf('if (inactiveClientIds(data.clients).has(template.clientId)) {')
     expect(offAt).toBeGreaterThan(gateAt)
     expect(retiredAt).toBeGreaterThan(gateAt)

@@ -247,6 +247,7 @@ export type AppContextValue = {
   updateChecklistTemplate: (
     templateId: string,
     updater: (template: ChecklistTemplate) => ChecklistTemplate,
+    openReview?: boolean,
   ) => void
   deleteChecklistTemplate: (templateId: string) => void
   /**

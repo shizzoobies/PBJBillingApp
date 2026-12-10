@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Plus,
 } from 'lucide-react'
+import { retainedOpening } from '../../lib/retained-opening.js'
 import {
   useCallback,
   useEffect,
@@ -6698,7 +6699,13 @@ function TemplateEditor(props: RepeatingTaskRowProps) {
         {props.standardMode || !props.onGenerateNow ? null : (
           <button
             className="primary-action"
-            onClick={() => void props.onGenerateNow?.(template.id)}
+            onClick={() => {
+              if (!template.active && !retainedOpening(template)) {
+                if (window.confirm('This setup is off. Create one checklist now without turning it back on?')) void props.onGenerateNow?.(template.id,{ dueDate:template.nextDueDate || localDateOnly() })
+                return
+              }
+              void props.onGenerateNow?.(template.id)
+            }}
             type="button"
             title="Pull the next occurrence forward — create a checkable checklist now without waiting for the schedule"
           >

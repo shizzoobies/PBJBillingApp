@@ -39,6 +39,7 @@ import {
   resolveStageDueDate,
 } from './utils'
 import { checklistIdentityDueDate } from '../../lib/checklist-identity.js'
+import { retainedOpening, openingExists, afterRetainedOpening } from '../../lib/retained-opening.js'
 import { inactiveClientIds } from '../../lib/recurring-gate.js'
 
 /** Default cap on ghosts emitted per template, so an annual horizon doesn't explode weekly templates. */
@@ -183,6 +184,12 @@ export function projectUpcomingChecklists(data: AppData, opts: ProjectOptions): 
   const retiredClients = inactiveClientIds(data.clients)
 
   for (const template of templates) {
+    const kept = retainedOpening(template)
+    if (kept && !retiredClients.has(template.clientId) && kept.dueDate > fromDateOnly && kept.dueDate <= horizonEndDateOnly &&
+        !openingExists(kept, [data.checklists, data.recycledChecklists])) {
+      ghosts.push(buildProjectedChecklist(kept.source, kept.source.stages[0], kept.source.stages.length, kept.dueDate))
+      existingKeys.add(`${template.id}:${kept.dueDate}:0`)
+    }
     const stages = template.stages ?? []
     // Same skip rule the materializer uses: blueprints / switched-off templates
     // / retired clients / no-stages / empty-stage-1 never produce. A ghost for a
@@ -198,7 +205,7 @@ export function projectUpcomingChecklists(data: AppData, opts: ProjectOptions): 
     }
 
     const stageOne = stages[0]
-    let emitted = 0
+    let emitted = kept && ghosts.at(-1)?.templateId === template.id ? 1 : 0
 
     if (template.frequency === 'specific-months') {
       // "Repeat every year" off: only project for the scheduled year.
@@ -212,7 +219,7 @@ export function projectUpcomingChecklists(data: AppData, opts: ProjectOptions): 
         if (emitted >= maxPerTemplate) break
         if (!Number.isInteger(month) || month < 1 || month > 12) continue
         const dueDate = resolveSpecificMonthsStageDueDate(template, stageOne, currentYear, month)
-        if (dueDate <= fromDateOnly || dueDate > horizonEndDateOnly) continue
+        if (dueDate <= fromDateOnly || dueDate > horizonEndDateOnly || !afterRetainedOpening(template, dueDate)) continue
         if (existingKeys.has(`${template.id}:${dueDate}:0`)) continue
         ghosts.push(buildProjectedChecklist(template, stageOne, stages.length, dueDate))
         existingKeys.add(`${template.id}:${dueDate}:0`)
@@ -228,7 +235,7 @@ export function projectUpcomingChecklists(data: AppData, opts: ProjectOptions): 
     let steps = 0
     while (cursor <= horizonEndDateOnly && emitted < maxPerTemplate && steps < SAFETY_LIMIT) {
       steps += 1
-      if (cursor > fromDateOnly) {
+      if (cursor > fromDateOnly && afterRetainedOpening(template, cursor)) {
         const dueDate = resolveStageDueDate(stageOne, cursor)
         if (dueDate > fromDateOnly && dueDate <= horizonEndDateOnly) {
           if (!existingKeys.has(`${template.id}:${dueDate}:0`)) {

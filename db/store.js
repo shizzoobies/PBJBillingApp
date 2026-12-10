@@ -83,6 +83,7 @@ import {
   checklistMonthKey,
   findChecklistInstance,
 } from '../lib/checklist-identity.js'
+import { retainedOpening, openingExists, afterRetainedOpening, retainedCaseId, scheduleFloor, templateForCase } from '../lib/retained-opening.js'
 import { RESTORE_CONFLICT_MESSAGE, caseKeyOf, removedCaseSet, restoreConflicts } from '../lib/case-removal.js'
 import { decryptSecretAtRest, encryptSecretAtRest } from '../lib/totp.js'
 import { latestBillRate, latestCostRate, ratePeriodAsOf } from '../lib/rate-history.js'
@@ -1022,6 +1023,7 @@ export const BULK_INSERT_SHAPES = {
       'period_coverage_end',
       'period_coverage_anchor_due',
       'created_at',
+      'retained_opening',
     ],
     literals: { updated_at: 'now()' },
   },
@@ -1198,6 +1200,7 @@ export function checklistTemplateBulkRows(template, preservedCreatedAt, priorSta
     // floor cannot argue with it. Same rule on the file backend; see
     // `newTemplateCreatedAt`.
     preservedCreatedAt.get('checklist_templates')?.get(template.id) ?? newTemplateCreatedAt(template),
+    template.retainedOpening ? JSON.stringify(template.retainedOpening) : null,
   ]
 
   // Stages-aware persistence. Migrate flat `items` into a synthetic Stage 1 if
@@ -5312,15 +5315,20 @@ function nextSpecificMonthsOccurrence(template, stageOne, today, monthKeys) {
     (month) => Number.isInteger(month) && month >= 1 && month <= 12,
   )
   if (months.length === 0) return null
-  const startIndex = Number(today.slice(0, 4)) * 12 + (Number(today.slice(5, 7)) - 1)
-  for (let step = 0; step < 24; step += 1) {
+  const created = templateStartFloor(template)
+  const kept = retainedOpening(template)
+  const cutoff = kept ? (kept.resumeAfter > kept.cycleDate ? kept.resumeAfter : kept.cycleDate) : ''
+  const floor = [created,cutoff,scheduleFloor(template),today].filter(Boolean).sort().at(-1)
+  const base = template.repeatAnnually === false && template.scheduleYear > Number(floor.slice(0,4)) ? `${template.scheduleYear}-01-01` : floor
+  const startIndex = Number(base.slice(0, 4)) * 12 + Number(base.slice(5,7)) - 1
+  for (let step = 0; step < 12 * (monthKeys.size + 2); step += 1) {
     const year = Math.floor((startIndex + step) / 12)
     const month = ((startIndex + step) % 12) + 1
     if (!months.includes(month)) continue
     // "Repeat every year" off: the recipe only runs in its one scheduled year.
     if (template.repeatAnnually === false && year !== template.scheduleYear) continue
     const due = resolveSpecificMonthsStageDueDate(template, stageOne, year, month)
-    if (monthKeys.has(checklistMonthKey(template.id, due))) continue
+    if ((created && due.slice(0,7) < created.slice(0,7)) || !afterRetainedOpening(template,due) || monthKeys.has(checklistMonthKey(template.id, due))) continue
     return due
   }
   return null
@@ -6229,6 +6237,15 @@ export function materializeRecurringChecklists(data, options = {}) {
   const retiredClients = inactiveClientIds(data.clients)
 
   for (const template of nextTemplates) {
+    const kept = retainedOpening(template)
+    if (kept && kept.opensOn <= today && !retiredClients.has(template.clientId) &&
+        !openingExists(kept, [nextChecklists, data.recycledChecklists])) {
+      const source = kept.source
+      nextChecklists.push(buildChecklistFromStage({ template: source, stage: source.stages[0], stageIndex: 0, stageCount: source.stages.length, caseId: retainedCaseId(kept), dueDate: kept.dueDate }))
+      existingKeys.add(checklistInstanceKey(template.id, kept.dueDate, 0))
+      existingMonthKeys.add(checklistMonthKey(template.id, kept.dueDate))
+      changed = true
+    }
     const stages = template.stages ?? []
     // Standard templates are blueprints only — they never materialize. A
     // specific-months template has no meaningful nextDueDate, so that guard is
@@ -6270,6 +6287,7 @@ export function materializeRecurringChecklists(data, options = {}) {
         // `resolveSpecificMonthsStageDueDate` is guaranteed to stay inside the
         // designated month, so the due date's YYYY-MM IS the per-month key.
         const stageOneDue = resolveSpecificMonthsStageDueDate(template, stageOne, currentYear, month)
+        if (!afterRetainedOpening(template, stageOneDue)) continue
         // A designated month that ENDED before this template existed is not
         // history it owns — it is not spawned at all, not even "born completed"
         // below. This is what stops a client set up in September from opening
@@ -6333,12 +6351,8 @@ export function materializeRecurringChecklists(data, options = {}) {
     // still generates, which is the recipe set up today whose next due date is
     // the 1st of this month; a blueprint's date ten weeks back does not. See
     // `BACKDATED_CYCLE_TOLERANCE`.
-    const flooredNextDue = flooredCycleStart(
-      template.nextDueDate,
-      template.frequency,
-      startFloor,
-      advanceChecklistFrequency,
-    )
+    const anchor = flooredCycleStart(template.nextDueDate, template.frequency, startFloor, advanceChecklistFrequency)
+    const flooredNextDue = firstCycleOnOrAfter(anchor,template.frequency,scheduleFloor(template),advanceChecklistFrequency)
     if (flooredNextDue !== template.nextDueDate) {
       template.nextDueDate = flooredNextDue
       changed = true
@@ -6357,7 +6371,7 @@ export function materializeRecurringChecklists(data, options = {}) {
       const cycleKey = checklistInstanceKey(template.id, template.nextDueDate, 0)
       const dueKey = checklistInstanceKey(template.id, stageOneDue, 0)
 
-      if (!existingKeys.has(cycleKey) && !existingKeys.has(dueKey)) {
+      if (afterRetainedOpening(template, template.nextDueDate) && !existingKeys.has(cycleKey) && !existingKeys.has(dueKey)) {
         const caseId = `case-${randomUUID().slice(0, 8)}`
         nextChecklists.push(
           buildChecklistFromStage({
@@ -8100,6 +8114,9 @@ export class AppDataStore {
       )
       await this.pool.query(
         `alter table checklist_templates add column if not exists period_coverage_anchor_due date`,
+      )
+      await this.pool.query(
+        `alter table checklist_templates add column if not exists retained_opening jsonb`,
       )
       await this.pool.query(`alter table checklists add column if not exists period_label text`)
       // Covered dates set by hand on ONE checklist (featreq-6678d532; Alex's yes
@@ -10453,7 +10470,7 @@ export class AppDataStore {
             select id, title, client_id, assignee_id, frequency, next_due_date, active, viewer_ids, editor_ids, is_standard,
                    scheduled_months, due_day_of_month, monthly_due_days, repeat_annually, schedule_year, lead_days, category_id, source_template_id,
                    onboarding_for_client_id, skip_allowed, skip_mode, period_label_enabled,
-                   period_coverage_start, period_coverage_end, period_coverage_anchor_due,
+                   period_coverage_start, period_coverage_end, period_coverage_anchor_due, retained_opening,
                    created_at
             from checklist_templates
             order by title asc
@@ -10694,6 +10711,7 @@ export class AppDataStore {
           periodCoverageEnd: row.period_coverage_end
             ? row.period_coverage_end.toISOString().slice(0, 10)
             : null,
+          ...(row.retained_opening ? { retainedOpening: row.retained_opening } : {}),
           periodCoverageAnchorDue: row.period_coverage_anchor_due
             ? row.period_coverage_anchor_due.toISOString().slice(0, 10)
             : null,
@@ -11522,6 +11540,7 @@ export class AppDataStore {
         // Each step's stored Board column (featreq-3e81b386), for a payload
         // stage that does not carry the key at all - a tab on a bundle from
         // before the field existed. See `preservedStageCategoryId`.
+        const previousOpenings = new Map((await client.query(`select id, retained_opening from checklist_templates where retained_opening is not null`)).rows.map(row => [row.id,row.retained_opening]))
         const priorStageCategories = new Map(
           (await client.query(`select id, category_id from checklist_template_stages`)).rows.map(
             (row) => [row.id, row.category_id],
@@ -11837,7 +11856,8 @@ export class AppDataStore {
         // payload order. Stage 2 of docs/plans/bulk-save-batching-2026-10.md.
         const templateRows = { templates: [], stages: [], items: [] }
         for (const template of safeTemplates) {
-          const built = checklistTemplateBulkRows(template, preservedCreatedAt, priorStageCategories)
+          const restored = !Object.hasOwn(template,'retainedOpening') && previousOpenings.has(template.id) ? { ...template, retainedOpening: previousOpenings.get(template.id) } : template
+          const built = checklistTemplateBulkRows(restored, preservedCreatedAt, priorStageCategories)
           templateRows.templates.push(built.template)
           templateRows.stages.push(...built.stages)
           templateRows.items.push(...built.items)
@@ -12438,6 +12458,7 @@ export class AppDataStore {
               .map((template) => [template.id, template.createdAt]),
           )
           if (Array.isArray(data.checklistTemplates)) {
+            const previousOpenings = new Map((previous.checklistTemplates ?? []).filter(t => t?.retainedOpening).map(t => [t.id,t.retainedOpening]))
             data.checklistTemplates = data.checklistTemplates.map((template) => {
               if (!template || typeof template.id !== 'string') return template
               if (!priorTemplateCreatedAt.has(template.id)) {
@@ -12445,6 +12466,7 @@ export class AppDataStore {
               }
               const stored = priorTemplateCreatedAt.get(template.id)
               const next = { ...template }
+              if (!Object.hasOwn(next,'retainedOpening') && previousOpenings.has(next.id)) next.retainedOpening = previousOpenings.get(next.id)
               if (typeof stored === 'string' && stored) next.createdAt = stored
               else delete next.createdAt
               return next
@@ -24865,7 +24887,7 @@ export class AppDataStore {
    * featreq-7e1827e0): what the skipped step before this one left. A request body's
    * own `skipNotice` is dropped, so only the skip endpoint can ever write one.
    */
-  async createChecklist(checklist, { completedAt = null, skipNotice = null } = {}) {
+  async createChecklist(checklist, { completedAt = null, skipNotice = null, generationGuard = null } = {}) {
     await this._refuseBillingMasterWrite(checklist?.clientId, 'tasks')
     const completedStamp = completedAt ? new Date(completedAt).toISOString() : null
     const nextChecklist = {
@@ -24907,6 +24929,15 @@ export class AppDataStore {
 
       try {
         await client.query('begin')
+        if (generationGuard) {
+          // Match the order of the whole-workspace save, including the client FK.
+          await client.query('lock table clients in row share mode')
+          await client.query('lock table checklists in row exclusive mode')
+          const {rows} = await client.query('select active, retained_opening from checklist_templates where id = $1 for share',[nextChecklist.templateId])
+          if (!rows.length || rows[0].active !== generationGuard.active || (rows[0].retained_opening?.revision ?? null) !== generationGuard.revision) {
+            throw new NothingScheduledError('The repeating setup changed. Refresh before starting this checklist.')
+          }
+        }
         await client.query(
           `
             insert into checklists (id, title, client_id, assignee_id, template_id, frequency, due_date, viewer_ids, editor_ids, case_id, stage_id, stage_index, stage_count, category_id, onboarding_for_client_id, created_by, period_label, skip_notice, period_label_manual, updated_at)
@@ -24984,6 +25015,14 @@ export class AppDataStore {
     // Read and write in ONE file-queue slot, raw fs calls only (see `_withFileChecklistItem`).
     return enqueueFileOperation(localDataPath, async () => {
       const data = JSON.parse(await readFile(localDataPath, 'utf8'))
+      if (generationGuard) {
+        const setup = data.checklistTemplates?.find(t => t.id === nextChecklist.templateId)
+        if (!setup || setup.active !== generationGuard.active || (setup.retainedOpening?.revision ?? null) !== generationGuard.revision) {
+          throw new NothingScheduledError('The repeating setup changed. Refresh before starting this checklist.')
+        }
+        const existing = findChecklistInstance([...data.checklists,...(data.recycledChecklists ?? [])],nextChecklist.templateId,nextChecklist.dueDate,0)
+        if (existing) throw new NothingScheduledError('This occurrence already exists. Refresh to see the latest checklist.')
+      }
       data.checklists = [
         {
           ...nextChecklist,
@@ -25353,8 +25392,9 @@ export class AppDataStore {
     if (stageIndex + 1 >= stageCount) return skip('last_stage')
     if (!checklist.templateId) return skip('no_template')
 
-    const template = (data.checklistTemplates ?? []).find((t) => t.id === checklist.templateId)
-    if (!template) return skip('template_not_found')
+    const currentSetup = (data.checklistTemplates ?? []).find((t) => t.id === checklist.templateId)
+    if (!currentSetup) return skip('template_not_found')
+    const template = templateForCase(currentSetup,checklist.caseId || checklist.id,checklist.clientId)
     const stages = Array.isArray(template.stages) && template.stages.length > 0
       ? template.stages
       : ensureTemplateStages(template).stages
@@ -38085,7 +38125,7 @@ export class AppDataStore {
    * `setChecklistTemplateActive`), never the bulk save. Returns the updated
    * template as the next read gives it.
    */
-  async matchTemplateToPlanCadence(templateId, planId) {
+  async matchTemplateToPlanCadence(templateId, planId, {preview = false} = {}) {
     const data = await this.read()
     const template = (data.checklistTemplates ?? []).find((row) => row.id === templateId)
     if (!template) return null
@@ -38122,6 +38162,11 @@ export class AppDataStore {
       schedule.nextDueDate ??
       firstCycleOnOrAfter(template.nextDueDate || today, schedule.frequency, today, advanceChecklistFrequency)
 
+    if (preview) return {
+      ...template, frequency:schedule.frequency, scheduledMonths,nextDueDate,
+      ...(dueDayOfMonth === null ? {} : {dueDayOfMonth}),
+      ...(specificMonths ? {repeatAnnually:true} : {}),
+    }
     if (this.pool) {
       const result = await this.pool.query(
         `update checklist_templates
@@ -38215,7 +38260,12 @@ export class AppDataStore {
     const data = await this.read()
     const rawTemplate = (data.checklistTemplates ?? []).find((t) => t.id === templateId)
     if (!rawTemplate) return null
-    const template = ensureTemplateStages(rawTemplate)
+    const revised = ensureTemplateStages(rawTemplate)
+    const kept = retainedOpening(revised)
+    const useKept = kept && !openingExists(kept,[data.checklists,data.recycledChecklists]) &&
+      (next === true || !dueDate || dueDate === kept.dueDate || dueDate === kept.cycleDate)
+    if (!useKept && !revised.active && revised.retainedOpening && !dueDate) throw new NothingScheduledError('This repeating setup is turned off.')
+    const template = useKept ? kept.source : revised
     const stages = template.stages ?? []
     // Generate even when Stage 1 has no items. "Get ahead" from the timer just
     // needs a real checklist to log time against, and plenty of recurring tasks
@@ -38248,7 +38298,9 @@ export class AppDataStore {
       if (startedAhead) return { checklist: startedAhead, created: false }
 
       const keys = buildChecklistInstanceKeys(data.checklists, data.recycledChecklists)
-      if (template.frequency === 'specific-months') {
+      if (useKept) {
+        stageOneDue = kept.dueDate
+      } else if (template.frequency === 'specific-months') {
         stageOneDue = nextSpecificMonthsOccurrence(template, stageOne, today, keys.monthKeys)
       } else {
         // A cadence: the first cycle from the recipe's Next due date that has no
@@ -38260,8 +38312,11 @@ export class AppDataStore {
         // step's due date), so what is started here is found there.
         // No Next due date = no schedule (the materializer skips such a
         // recipe): there is no "next one", so nothing is dated today instead.
-        let cycle = template.nextDueDate || ''
-        for (let step = 0; cycle && step < 60; step += 1) {
+        const startFloor = [templateStartFloor(template),scheduleFloor(template)].filter(Boolean).sort().at(-1)
+        const cutoff = kept ? addDays(kept.resumeAfter > kept.cycleDate ? kept.resumeAfter : kept.cycleDate,1) : ''
+        const floor = cutoff && cutoff > (startFloor || '') ? cutoff : startFloor
+        let cycle = template.nextDueDate ? firstCycleOnOrAfter(template.nextDueDate,template.frequency,floor,advanceChecklistFrequency) : ''
+        for (let step = 0; cycle && step <= keys.instanceKeys.size + 1; step += 1) {
           const due = resolveStageDueDate(stageOne, cycle)
           const had =
             keys.instanceKeys.has(checklistInstanceKey(template.id, cycle, 0)) ||
@@ -38284,7 +38339,7 @@ export class AppDataStore {
       const baseDate = typeof dueDate === 'string' && dueDate
         ? dueDate
         : template.nextDueDate || firmToday()
-      stageOneDue = resolveStageDueDate(stageOne, baseDate)
+      stageOneDue = useKept ? kept.dueDate : resolveStageDueDate(stageOne, baseDate)
     }
 
     // "Generate a task now" is idempotent: if this template already has a
@@ -38295,7 +38350,7 @@ export class AppDataStore {
     const existing = findChecklistInstance(data.checklists, template.id, stageOneDue, 0)
     if (existing) return { checklist: existing, created: false }
 
-    const caseId = `case-${randomUUID().slice(0, 8)}`
+    const caseId = useKept ? retainedCaseId(kept) : `case-${randomUUID().slice(0, 8)}`
     const checklist = buildChecklistFromStage({
       template,
       stage: stageOne,
@@ -38306,7 +38361,7 @@ export class AppDataStore {
     })
     let created
     try {
-      created = await this.createChecklist(checklist)
+      created = await this.createChecklist(checklist,{ generationGuard:{ active:rawTemplate.active, revision:rawTemplate.retainedOpening?.revision ?? null } })
     } catch (error) {
       // Two people confirmed in the same moment: the instance index refused the
       // second insert (23505). The first one's row is the answer for both.
@@ -38332,12 +38387,19 @@ export class AppDataStore {
    */
   async getCase(caseId) {
     const data = await this.read()
-    const checklistsForCase = (data.checklists ?? []).filter((c) => c.caseId === caseId)
-    if (checklistsForCase.length === 0) return null
-    const templateId = checklistsForCase[0].templateId
-    const template = (data.checklistTemplates ?? []).find((t) => t.id === templateId) ?? null
-    if (!template) return null
-    const client = (data.clients ?? []).find((c) => c.id === template.clientId) ?? null
+    const first = (data.checklists ?? []).find(c => c.caseId === caseId)
+    if (!first) return null
+    const templateId = first.templateId
+    const checklistsForCase = data.checklists.filter(c => c.caseId === caseId && c.clientId === first.clientId && c.templateId === templateId)
+    const current = (data.checklistTemplates ?? []).find((t) => t.id === templateId) ?? null
+    if (!current) return null
+    const selected = templateForCase(current,caseId,first.clientId)
+    const {retainedOpening: _privateHistory,...template} = selected.clientId === first.clientId ? selected : {
+      id:templateId,title:first.title,clientId:first.clientId,assigneeId:first.assigneeId,frequency:first.frequency,
+      stages:checklistsForCase.slice().sort((a,b) => (a.stageIndex ?? 0) - (b.stageIndex ?? 0)).map(c => ({id:c.stageId,name:c.title,items:c.items,assigneeId:c.assigneeId})),
+    }
+    void _privateHistory
+    const client = (data.clients ?? []).find((c) => c.id === first.clientId) ?? null
     const stages = (template.stages ?? []).map((stage, index) => {
       const checklist = checklistsForCase.find(
         (c) => c.stageId === stage.id || c.stageIndex === index,

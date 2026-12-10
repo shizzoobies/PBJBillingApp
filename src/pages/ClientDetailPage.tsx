@@ -3857,6 +3857,7 @@ function RecurringTemplateRow({
   onUpdate: (
     templateId: string,
     updater: (template: ChecklistTemplate) => ChecklistTemplate,
+    openReview?: boolean,
   ) => void
   /** Present when the next checklist of this repeating task can be started early. */
   startNow?: StartNowProps
@@ -3879,7 +3880,7 @@ function RecurringTemplateRow({
       title: title.trim() || current.title,
       assigneeId,
       frequency,
-    }))
+    }), true)
     setEditing(false)
   }
 

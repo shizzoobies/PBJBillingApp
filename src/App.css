@@ -15761,3 +15761,13 @@ details.invoice-run-sent ul,
     border-bottom: 1px solid #999;
   }
 }
+
+.recurring-draft-bar { position: fixed; bottom: 1rem; right: 1rem; z-index: 45; display: grid; gap: .45rem; width: min(24rem, calc(100vw - 2rem)); max-height: 35vh; overflow: auto; padding: .9rem; background: white; color: #332334; border: 2px solid #684367; border-radius: .6rem; box-shadow: 0 3px 16px #0003; }
+.recurring-review { width: min(38rem, calc(100% - 2rem)); max-height: 85vh; overflow: auto; border: 1px solid #735a71; border-radius: .7rem; padding: 1.15rem; color: #322530; background: white; }
+.recurring-review::backdrop { background: #241a26a8; }
+.recurring-review fieldset { margin: .9rem 0; padding: .8rem; min-width: 0; border: 1px solid #a795a4; border-radius: .45rem; }
+.recurring-review legend { font-weight: 700; }
+.recurring-review label { display: block; margin: .5rem 0; }
+.recurring-review input { width: auto; margin-right: .3rem; }
+.recurring-review li { margin-bottom: .5rem; overflow-wrap: anywhere; }
+.recurring-review footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }

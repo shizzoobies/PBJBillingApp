@@ -3117,14 +3117,14 @@ export async function setTemplateViewersRequest(
  * plan's "How often". Answers the updated template; a refusal (409) carries a
  * sentence the page shows as-is.
  */
-export async function matchPlanCadenceRequest(templateId: string, planId: string) {
+export async function matchPlanCadenceRequest(templateId: string, planId: string, preview = false) {
   const response = await apiFetch(
     `/api/checklist-templates/${encodeURIComponent(templateId)}/match-plan-cadence`,
     {
       credentials: 'same-origin',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ planId }),
+      body: JSON.stringify({ planId, preview }),
     },
   )
   if (!response.ok) {

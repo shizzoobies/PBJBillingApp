@@ -591,6 +591,7 @@ import {
   checklistInstanceKey,
   checklistMonthKey,
 } from '../../lib/checklist-identity.js'
+import { retainedOpening, openingExists, afterRetainedOpening, retainedCaseId, scheduleFloor } from '../../lib/retained-opening.js'
 import {
   isClientWait,
   isWaitingOnOpen,
@@ -598,7 +599,7 @@ import {
 } from '../../lib/waiting-on-state.js'
 import { inactiveClientIds } from '../../lib/recurring-gate.js'
 import { isStageAdvanceFailedPhrase, STAGE_ADVANCE_FAILED_PHRASE } from '../../lib/stage-advance-phrase.js'
-import { flooredCycleStart, templateStartFloor } from '../../lib/checklist-start-floor.js'
+import { firstCycleOnOrAfter, flooredCycleStart, templateStartFloor } from '../../lib/checklist-start-floor.js'
 import { rollUpItemDone } from '../../lib/checklist-step-done.js'
 
 /**
@@ -1279,6 +1280,16 @@ export function ensureRecurringChecklists(data: AppData, today: string = localDa
   const retiredClients = inactiveClientIds(data.clients)
 
   for (const template of templates) {
+    const kept = retainedOpening(template)
+    if (kept && kept.opensOn <= today && !retiredClients.has(template.clientId) &&
+        !openingExists(kept, [checklists, data.recycledChecklists])) {
+      const source = kept.source
+      checklists.push(buildChecklistFromStage(source, source.stages[0], 0, source.stages.length, retainedCaseId(kept), kept.dueDate))
+      registerInstanceKey(existingKeys, template.id, kept.dueDate)
+      const keptMonth = checklistMonthKey(template.id, kept.dueDate)
+      if (keptMonth) existingMonthKeys.add(keptMonth)
+      changed = true
+    }
     const stages = template.stages ?? []
     // Standard templates are blueprints only — they never materialize.
     if (
@@ -1316,6 +1327,7 @@ export function ensureRecurringChecklists(data: AppData, today: string = localDa
         // `resolveSpecificMonthsStageDueDate` always stays inside the designated
         // month, so the due date's YYYY-MM IS the per-month key.
         const stageOneDue = resolveSpecificMonthsStageDueDate(template, stageOne, currentYear, month)
+        if (!afterRetainedOpening(template, stageOneDue)) continue
         // A designated month that ENDED before this template existed is not
         // history it owns (featreq-c133daf8). Compared by MONTH, not by date:
         // a recipe set up on the 18th whose September day is the 10th is still
@@ -1350,12 +1362,8 @@ export function ensureRecurringChecklists(data: AppData, today: string = localDa
     // there to today — but only when more than one backdated cycle is at stake,
     // so a single deliberately overdue occurrence still generates. Mirrors
     // db/store.js exactly.
-    const flooredNextDue = flooredCycleStart(
-      template.nextDueDate,
-      template.frequency,
-      startFloor,
-      advanceChecklistFrequency,
-    )
+    const anchor = flooredCycleStart(template.nextDueDate, template.frequency, startFloor, advanceChecklistFrequency)
+    const flooredNextDue = firstCycleOnOrAfter(anchor,template.frequency,scheduleFloor(template),advanceChecklistFrequency)
     if (flooredNextDue !== template.nextDueDate) {
       template.nextDueDate = flooredNextDue
       changed = true
@@ -1375,7 +1383,7 @@ export function ensureRecurringChecklists(data: AppData, today: string = localDa
         (cycleKey !== null && existingKeys.has(cycleKey)) ||
         (dueKey !== null && existingKeys.has(dueKey))
 
-      if (!alreadyExists) {
+      if (afterRetainedOpening(template, template.nextDueDate) && !alreadyExists) {
         const caseId = makeId('case')
         checklists.push(
           buildChecklistFromStage(

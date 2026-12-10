@@ -1531,7 +1531,20 @@ export type TemplateStage = {
   items: ChecklistTemplateItem[]
 }
 
+/** An opening task the owner chose to keep on its previous schedule. */
+export type RetainedOpening = {
+  opensOn: string
+  dueDate: string
+  cycleDate: string
+  revision?: string
+  startOn?: string
+  resumeAfter?: string
+  priorCases?: { caseId: string; source: Omit<ChecklistTemplate, 'retainedOpening'> }[]
+  source: Omit<ChecklistTemplate, 'retainedOpening'>
+}
+
 export type ChecklistTemplate = {
+  retainedOpening?: RetainedOpening | { mode: 'boundary'; revision?: string; startOn: string; priorCases?: RetainedOpening['priorCases'] } | null
   id: string
   title: string
   clientId: string

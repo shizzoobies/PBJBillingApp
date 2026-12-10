@@ -9,6 +9,9 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import './App.css'
+import { RecurringSetupReview } from './components/RecurringSetupReview'
+import { nextSetupOpening, openSetupTasks, revisedOpening, reviewSignature, saveSetupEdit, setupSignature, type SetupEdit } from './lib/recurringSetupEdit'
+import { firmToday as setupReviewToday } from '../lib/firm-time.js'
 import { AppContext, useAppContext, type AppContextValue } from './AppContext'
 import { settleWorkspaceSaveWaiters, type WorkspaceSaveWaiter } from './lib/workspaceSaveWaiters'
 import { upsertChecklistById } from './lib/recipeFirstStep'
@@ -377,6 +380,23 @@ function App() {
   const dirtyRef = useRef(false)
   const saveInFlightRef = useRef(false)
   const dataRef = useRef(data)
+  const [setupDrafts, setSetupDrafts] = useState<SetupEdit[]>([])
+  const setupDraftsRef = useRef<SetupEdit[]>([])
+  const [reviewSetupId, setReviewSetupId] = useState<string | null>(null)
+  const replaceSetupDrafts = (drafts: SetupEdit[]) => {
+    setupDraftsRef.current = drafts
+    setSetupDrafts(drafts)
+  }
+  const dropSetupDraft = (id: string) => {
+    replaceSetupDrafts(setupDraftsRef.current.filter(d => d.original.id !== id))
+    setReviewSetupId(null)
+  }
+  useEffect(() => {
+    if (!setupDrafts.length) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload',warn)
+  }, [setupDrafts.length])
   // Callers waiting for a particular local edit to be saved (see
   // src/lib/workspaceSaveWaiters.ts); `saveNow` settles them.
   const saveWaitersRef = useRef<WorkspaceSaveWaiter[]>([])
@@ -2744,13 +2764,31 @@ function App() {
   const updateChecklistTemplate = (
     templateId: string,
     updater: (template: ChecklistTemplate) => ChecklistTemplate,
+    openReview = false,
   ) => {
-    updateWorkspaceData((current) => ({
-      ...current,
-      checklistTemplates: current.checklistTemplates.map((template) =>
-        template.id === templateId ? updater(template) : template,
-      ),
-    }))
+    if (!ownerMode || previewActiveRef.current || !sessionUser) return
+    const current = dataRef.current
+    const existing = setupDraftsRef.current.find(d => d.original.id === templateId && d.ownerId === sessionUser.id)
+    const original = existing?.original ?? current.checklistTemplates.find(t => t.id === templateId)
+    if (!original) return
+    const previous = existing?.proposed ?? original
+    const edited = updater(previous)
+    // A stage sharing the setup's default assignee follows a change to Who does this.
+    // Explicit stage assignments remain under the owner's separate stage controls.
+    const proposed = previous.assigneeId === edited.assigneeId ? edited : { ...edited, stages: edited.stages.map(stage =>
+      stage.assigneeId === previous.assigneeId ? {...stage,assigneeId:edited.assigneeId} : stage) }
+    if (setupSignature(original) === setupSignature(proposed)) {
+      if (existing) dropSetupDraft(templateId)
+      return
+    }
+    const today = setupReviewToday()
+    if (!original.isStandard && (existing || openSetupTasks(current,original).length || nextSetupOpening(current,original,today) || revisedOpening(current,proposed,today))) {
+      const draft = { original, proposed, ownerId: sessionUser.id }
+      replaceSetupDrafts([...setupDraftsRef.current.filter(d => d.original.id !== templateId && d.ownerId === sessionUser.id), draft])
+      if (openReview || original.active !== proposed.active) setReviewSetupId(templateId)
+      return
+    }
+    updateWorkspaceData(current => ({ ...current, checklistTemplates: current.checklistTemplates.map(t => t.id === templateId ? updater(t) : t) }))
   }
 
   const deleteChecklistTemplate = (templateId: string) => {
@@ -3816,22 +3854,18 @@ function App() {
   }
 
   /**
-   * "Match plan" (featreq-acdd0c84 B3): the server re-syncs one client copy to
-   * its plan's "How often" with a targeted write; the template it answers
-   * replaces this tab's copy wholesale (its schedule, next due date and the
-   * creation date a specific-months switch restamps).
+   * Preview the plan cadence through the existing owner-only route, then review
+   * whether the upcoming and already-open checklists should change.
    */
   const matchTemplateToPlanCadence = async (templateId: string, planId: string) => {
     if (previewActiveRef.current) return
     try {
       setDataSyncState('saving')
-      const updated = await matchPlanCadenceRequest(templateId, planId)
-      applyServerDataUpdate((current) => ({
-        ...current,
-        checklistTemplates: current.checklistTemplates.map((template) =>
-          template.id === templateId ? updated : template,
-        ),
-      }))
+      const updated = await matchPlanCadenceRequest(templateId, planId, true)
+      updateChecklistTemplate(templateId,t => ({
+        ...t, frequency:updated.frequency,nextDueDate:updated.nextDueDate,
+        scheduledMonths:updated.scheduledMonths,dueDayOfMonth:updated.dueDayOfMonth,repeatAnnually:updated.repeatAnnually,
+      }), true)
       setDataSyncState('synced')
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -4363,8 +4397,10 @@ function App() {
   const pendingTaskEditChecklistIds = new Set(pendingTaskEdits.map((edit) => edit.checklistId))
 
   const visibleTimer = timer?.isEmployeeReview && (previewMode || !canLogEmployeeReview(sessionUser, timer.employeeId)) ? null : timer
+  const pendingSetups = ownerMode && !previewMode ? setupDrafts.filter(d => d.ownerId === sessionUser?.id) : []
+  const reviewing = pendingSetups.find(d => d.original.id === reviewSetupId)
   const contextValue: AppContextValue = {
-    data,
+    data: pendingSetups.length ? { ...data, checklistTemplates: data.checklistTemplates.map(t => pendingSetups.find(d => d.original.id === t.id)?.proposed ?? t) } : data,
     sessionUser,
     effectiveUser,
     // `role`/`ownerMode`/`activeEmployeeId` are the EFFECTIVE values: while an
@@ -4528,6 +4564,18 @@ function App() {
     <BrowserRouter>
       <AppContext.Provider value={contextValue}>
         <RoleAwareRoutes ownerMode={ownerMode} />
+        {pendingSetups.length > 0 && !reviewing && <aside className="recurring-draft-bar" aria-label="Unsaved recurring checklist changes">
+          <strong>Recurring changes are unsaved</strong>
+          {pendingSetups.map(d => <button type="button" key={d.original.id} onClick={() => setReviewSetupId(d.original.id)}>Review changes to {d.original.title}</button>)}
+        </aside>}
+        {reviewing && <RecurringSetupReview key={reviewing.original.id} data={data} edit={reviewing}
+          onDismiss={() => setReviewSetupId(null)} onDiscard={() => dropSetupDraft(reviewing.original.id)}
+          onApply={(opening, ids, expected) => {
+            if (staleWorkspaceRef.current || previewActiveRef.current || reviewSignature(dataRef.current,reviewing,setupReviewToday()) !== expected) return
+            const at = new Date().toISOString()
+            updateWorkspaceData(current => reviewSignature(current,reviewing,setupReviewToday()) === expected ? saveSetupEdit(current,reviewing,opening,ids,at) : current)
+            dropSetupDraft(reviewing.original.id)
+          }} />}
         {/* Deploy watchdog: prompts long-lived tabs to refresh onto the new
             bundle. Twice a stale tab caused real trouble (features "missing",
             and the June stale-tab bulk-save data loss) — this closes that. */}
