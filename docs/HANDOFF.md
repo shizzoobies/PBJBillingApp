@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-11. Quick Feedback is local for Alex's review.** Branch `codex/pbj-quick-feedback` starts at `991dbac3`. Owners can capture a visible page, mark up the screenshot and submit a ticket without leaving their work. The local preview runs with fictional records. The December 10 time and recurring checklist changes have their own review branch. [Quick Feedback plan](plans/quick-feedback.md)
+
 **2026-12-07. Intuit application pages.** The release includes the December 4 Terms of Use, the corrected December 7 Privacy Policy, and public QuickBooks reconnect and disconnection help. The first release, f10841b, passed signed-out checks on all four pages. Its startup took 3.0 seconds and the existing voice agent has the public-page instructions. The payroll integration stays local. Brittany approved both policies, and Alex confirmed the developer-side disclosures. The Intuit production assessment is scheduled for review with Brittany on December 8.
 
 **2026-12-03. Timesheet filtering, editable invoice credits, and the Client Scope correction are live.** The final deployment is `dcbc3a62`. All three Updates are Shipped and the voice agent has the revised instructions. The production roster returned 28 reviews due, zero start dates to check and zero missing starts. In Clients > Scope, an owner can select **Reviewed** to record completion or **Review with a note** to add context. QuickBooks payroll stays local. See section 5 for the release checks.
@@ -1906,6 +1908,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-11. Built Quick Feedback for local review.** The camera in AppLayout opens an owner-only draft. A lazy-loaded renderer captures the current app view. Arrows, circles and opaque blackouts are flattened into one PNG for the existing private attachment endpoint. The PBJ cartoon confirms submission after the ticket and any requested upload succeed. The page renderer skips embedded documents, and the owner can replace the capture or send just notes. The tracker, schema and storage use the existing services. Verified against a disposable file workspace with local attachment storage, including failed upload recovery and a check of the saved PNG. Release and voice sync await Alex's review.
 
 **2026-12-07. Public Intuit pages.** The approved legal text is packaged with the app. The four exact paths are /legal/terms, /legal/privacy, /qbo/reconnect and /qbo/disconnected. All 21 policy sections matched the approved PDFs across 360, 768 and 1280 pixel viewports. The live browser also detected a Cloudflare analytics script blocked by the page security policy. The follow-up adds the no-transform cache directive to these four pages to prevent script injection. These public pages contain no QuickBooks authorization or payroll actions. The application worksheet and sandbox evidence are in the local QuickBooks worktree. The owner will authorize the firm company after Intuit approval and a separate production integration release.
 

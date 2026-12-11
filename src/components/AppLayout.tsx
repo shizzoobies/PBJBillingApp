@@ -20,6 +20,7 @@ import { ConversationProvider } from '@elevenlabs/react'
 import { AssistantPanel } from './AssistantPanel'
 import { DesktopAppButton } from './DesktopAppButton'
 import { NotificationBell } from './NotificationBell'
+import { QuickFeedback } from './QuickFeedback'
 import { SummaryItem } from './SummaryItem'
 import { TopbarTimer } from './TopbarTimer'
 import { navItems, navSections, type NavItem } from './navItems'
@@ -242,6 +243,7 @@ export function AppLayout() {
               />
             </label>
             <DesktopAppButton />
+            {ownerMode && !previewMode ? <QuickFeedback key={sessionUser.id} /> : null}
             <NotificationBell />
             <div className="account-pill" aria-label="Current account">
               <strong>{sessionUser.name}</strong>

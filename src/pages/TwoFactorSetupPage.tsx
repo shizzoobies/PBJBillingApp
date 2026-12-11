@@ -155,7 +155,7 @@ export function TwoFactorSetupPage({
 
   return (
     <main className="auth-shell">
-      <section className="auth-card" style={{ maxWidth: 480 }}>
+      <section className="auth-card" data-feedback-private="" style={{ maxWidth: 480 }}>
         <p className="eyeline">{firm.name}</p>
         <h1>{forced ? 'Set up two-factor authentication' : 'Enable two-factor'}</h1>
 
