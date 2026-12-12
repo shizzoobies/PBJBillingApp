@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-11. Quick Feedback is local for Alex's review.** Branch `codex/pbj-quick-feedback` starts at `991dbac3`. Owners can capture a visible page, mark up the screenshot and submit a ticket without leaving their work. The local preview runs with fictional records. The December 10 time and recurring checklist changes have their own review branch. [Quick Feedback plan](plans/quick-feedback.md)
+**2026-12-11. Quick Feedback is live.** Alex approved the release. Production is healthy on `47466f0`. QuickBooks remains on `codex/pbj-qbo-local`, and the December 10 time and recurring checklist changes remain separate. Voice sync awaits approval to replace the existing ElevenLabs knowledge base and refresh the tools. [Quick Feedback plan](plans/quick-feedback.md)
 
 **2026-12-07. Intuit application pages.** The release includes the December 4 Terms of Use, the corrected December 7 Privacy Policy, and public QuickBooks reconnect and disconnection help. The first release, f10841b, passed signed-out checks on all four pages. Its startup took 3.0 seconds and the existing voice agent has the public-page instructions. The payroll integration stays local. Brittany approved both policies, and Alex confirmed the developer-side disclosures. The Intuit production assessment is scheduled for review with Brittany on December 8.
 
@@ -1908,6 +1908,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-11. Released Quick Feedback at 11:01 p.m. Eastern.** [GitHub Actions run 48927646197](https://github.com/shizzoobies/PBJBillingApp/actions/runs/48927646197) passed for `47466f07`. Health matched with Postgres ready and maintenance off. Authenticated rollout history recorded a 4.1-second startup with no exits. Historical Container logs returned 403. The signed-in owner captured Time and Checklists, used markup, undo, zoom and cancel, and filed no test ticket. Chrome logged three asynchronous message-channel errors on Time without a visible failure. The four deployed assets matched the reviewed files byte for byte. At 360, 768 and 1280 pixels the deployed frontend ran against isolated sample records. The forced upload retry saved one ticket with one redacted attachment and showed the cartoon after upload. The staff test hid the camera. Voice sync awaits approval to replace the existing ElevenLabs knowledge base and refresh the tools.
 
 **2026-12-11. Built Quick Feedback for local review.** The camera in AppLayout opens an owner-only draft. A lazy-loaded renderer captures the current app view. Arrows, circles and opaque blackouts are flattened into one PNG for the existing private attachment endpoint. The PBJ cartoon confirms submission after the ticket and any requested upload succeed. The page renderer skips embedded documents, and the owner can replace the capture or send just notes. The tracker, schema and storage use the existing services. Verified against a disposable file workspace with local attachment storage, including failed upload recovery and a check of the saved PNG. Release and voice sync await Alex's review.
 
