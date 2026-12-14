@@ -13,7 +13,9 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-11. Quick Feedback is live.** Alex approved the release. Production is healthy on `47466f0`. QuickBooks remains on `codex/pbj-qbo-local`, and the December 10 time and recurring checklist changes remain separate. Voice sync awaits approval to replace the existing ElevenLabs knowledge base and refresh the tools. [Quick Feedback plan](plans/quick-feedback.md)
+**2026-12-14. Both December 10 updates are live and Shipped.** Employee work review went first at `2d73fc7`, then recurring checklist review at `3087c54`. The optional `checklist_templates.retained_opening` column is live. Both approved voice syncs are complete, including Quick Feedback. QuickBooks payroll remains local on `codex/pbj-qbo-local`. See section 5 for verification.
+
+**2026-12-11. Quick Feedback is live.** Released at `47466f0`. The December 14 voice sync includes its instructions. [Quick Feedback plan](plans/quick-feedback.md)
 
 **2026-12-07. Intuit application pages.** The release includes the December 4 Terms of Use, the corrected December 7 Privacy Policy, and public QuickBooks reconnect and disconnection help. The first release, f10841b, passed signed-out checks on all four pages. Its startup took 3.0 seconds and the existing voice agent has the public-page instructions. The payroll integration stays local. Brittany approved both policies, and Alex confirmed the developer-side disclosures. The Intuit production assessment is scheduled for review with Brittany on December 8.
 
@@ -1908,6 +1910,12 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-14. Released and verified two Updates separately.** Alex approved both releases, the nullable JSONB field for the second release, and both agent refreshes. Each run of npm run verify passed lint, build and 55 Cloudflare tests. The app tests passed at 12,465 for the first release and 12,487 for the second. Health matched both commits, Postgres was ready, maintenance was off and the production assets matched the tested builds byte for byte. Historical Container log access returned 403. The approved alternative used authenticated Cloudflare rollout history, matching health and live feature checks. Startups took 4,124 ms and 4,471 ms with no exits. Both agent readbacks confirmed two updated documents and 16 tools.
+
+[Employee work review](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49372766459) at `2d73fc71` shipped as `featreq-6505b7d3` before the next push. Alex's signed-in session had no private control on the timer, manual entry or Client Recap. A fictional firm owner verified nonbillable review time, private hours and cost, payroll visibility and CSV exclusion in the same build locally.
+
+[Recurring checklist review](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49374800978) at `3087c547` shipped as `featreq-621fa18f`. The signed-in Chrome review of an active monthly setup showed keep and cancel options for January 10 and separate leave and recycle options for its open task. Save stayed disabled until both decisions were made. After discard the setup was still on, its database fingerprint was unchanged and Chrome reported no errors. The isolated save drill after a first-load stale save rejection verified that retaining the January opening and recycling the December task preserved the time link on reload. No real tasks were recycled.
 
 **2026-12-11. Released Quick Feedback at 11:01 p.m. Eastern.** [GitHub Actions run 48927646197](https://github.com/shizzoobies/PBJBillingApp/actions/runs/48927646197) passed for `47466f07`. Health matched with Postgres ready and maintenance off. Authenticated rollout history recorded a 4.1-second startup with no exits. Historical Container logs returned 403. The signed-in owner captured Time and Checklists, used markup, undo, zoom and cancel, and filed no test ticket. Chrome logged three asynchronous message-channel errors on Time without a visible failure. The four deployed assets matched the reviewed files byte for byte. At 360, 768 and 1280 pixels the deployed frontend ran against isolated sample records. The forced upload retry saved one ticket with one redacted attachment and showed the cartoon after upload. The staff test hid the camera. Voice sync awaits approval to replace the existing ElevenLabs knowledge base and refresh the tools.
 
