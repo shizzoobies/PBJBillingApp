@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-15. Two recap fixes await Alex's local review.** See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Both tickets remain In Progress on branch `codex/pbj-recap-review`. Approval covers local implementation and one local table only. Production remains on `3087c54`. Do not release, change client data, or sync voice without approval. Keep QuickBooks separate. Run `node scripts/prod/tracker-list.mjs --all` when checking New because the UI also maps raw sent requests to New.
+**2026-12-15. Both recap fixes are live and Shipped.** Invoice Recap was released first at `3a99edb`, then Client Recap at `f69680a`. Alex approved the production billing-history table and both ElevenLabs refreshes. Do not assume or set a first monthly period for the prior conversion. The owner must confirm it. QuickBooks remains separate and local. See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Use `node scripts/prod/tracker-list.mjs --all` to include raw sent requests displayed as New.
 
 **2026-12-14. Both December 10 updates are live and Shipped.** Employee work review went first at `2d73fc7`, then recurring checklist review at `3087c54`. The optional `checklist_templates.retained_opening` column is live. Both approved voice syncs are complete, including Quick Feedback. QuickBooks payroll remains local on `codex/pbj-qbo-local`. See section 5 for verification.
 
@@ -1912,6 +1912,12 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-15. Released the recap fixes individually.** Both exact commits passed npm run verify with the review dependencies in isolated archives. Both GitHub verification and deployment workflows passed. Health matched, maintenance stayed off, deployed JS and CSS matched the verified builds, signed-out requests were refused, and no QuickBooks sync controls shipped. Historical Container logs returned 403. The approved authenticated rollout checks showed zero exits, with startups in 10.180 and 4.126 seconds respectively. Chrome logged four asynchronous message-channel errors during the session. The figures and controls worked.
+
+- [Invoice Recap](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49581921093) at `3a99edbe` shipped as `featreq-9fc8a2c2`. The signed-in November view moved $22.69 from services into expenses, kept the total $643.04 and showed three card fees separately. A read-only check reconciled all nine issued invoices with card fees. Verified and marked Shipped before the second push.
+- [Client Recap](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49584804565) at `f69680aa` shipped as `featreq-65c3f234`. Confirmed the December effective-month label and owner correction text, opened and closed the disclosure without submitting, and rechecked November's issued amount and December's projection. Production had one eligible monthly client with an hourly pin and zero history rows. No client or invoice edits for testing. The ticket explains how to confirm the prior switch.
+- Each release refreshed the existing voice agent with the PBJ-specific production credentials. The unrelated shell default key could not read the PBJ agent. Clear that override in the release child process. Verified two documents, retrieval enabled and 16 tools after each refresh. Release evidence is under `D:/PBJ Accounting Work/dec15-recap-checks`.
 
 **2026-12-15. Built two local recap changes for review.** Both Updates were moved to In Progress. No production schema, client, invoice, integration, or deployment change.
 
