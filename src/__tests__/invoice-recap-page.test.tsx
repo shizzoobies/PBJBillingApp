@@ -61,6 +61,15 @@ describe('InvoiceRecapPage: the month it opens on (featreq-464659c9)', () => {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   }
 
+  it('displays card fees outside the accounting and expense totals', async () => {
+    mockRecap.mockResolvedValue({ period: thisMonth(), rows: [row({ cardFeeTotal: 15, total: 515 })] })
+    render(<InvoiceRecapPage />)
+    expect(await screen.findByText('Card fees')).toBeInTheDocument()
+    for (const value of ['$515.00', '$400.00', '$100.00', '$15.00']) {
+      expect(screen.getByText(value)).toBeInTheDocument()
+    }
+  })
+
   it('opens on the month a link asked for', async () => {
     window.history.replaceState({}, '', '/invoice-recap?period=2026-08')
     mockRecap.mockResolvedValue({ period: '2026-08', rows: [] })

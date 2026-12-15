@@ -93,12 +93,17 @@ export function InvoiceEstimateRibbon({ period }: { period: string }) {
           <span>Reimburse total</span>
           <strong>{estimate ? currency.format(estimate.reimburseTotal) : '—'}</strong>
         </div>
+        {estimate?.cardFeeTotal ? (
+          <div className="invoice-run-stat">
+            <span>Card fees</span>
+            <strong>{currency.format(estimate.cardFeeTotal)}</strong>
+          </div>
+        ) : null}
       </div>
       <p className="invoice-recap-none">{note}</p>
       {ready && sent > 0 ? (
         <p className="invoice-recap-none">
-          Sent rows: Service excludes prepayments and credits applied, so the three totals can
-          differ.
+          Service excludes prepayments and credits applied. Card fees appear separately.
         </p>
       ) : null}
       {ready && rows.length > 0 ? (
@@ -111,6 +116,7 @@ export function InvoiceEstimateRibbon({ period }: { period: string }) {
                 <th scope="col">Basis</th>
                 <th scope="col">Service</th>
                 <th scope="col">Reimburse</th>
+                {estimate?.cardFeeTotal ? <th scope="col">Card fees</th> : null}
                 <th scope="col">Total</th>
               </tr>
             </thead>
@@ -142,6 +148,7 @@ export function InvoiceEstimateRibbon({ period }: { period: string }) {
                       ? '—'
                       : currency.format(row.reimburse)}
                   </td>
+                  {estimate?.cardFeeTotal ? <td>{currency.format(row.cardFee ?? 0)}</td> : null}
                   <td>{money(row.total)}</td>
                 </tr>
               ))}

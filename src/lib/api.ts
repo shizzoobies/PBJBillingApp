@@ -5326,6 +5326,7 @@ export type InvoiceRecapRow = {
   prepaymentTotal: number
   /** Credit on account drawn on this invoice (zero or negative); shown apart from the fees. */
   creditTotal: number
+  cardFeeTotal?: number
   accountingTotal: number
   reimbursedLines: InvoiceRecapLine[]
   prepaymentLines: InvoiceRecapPrepaymentLine[]

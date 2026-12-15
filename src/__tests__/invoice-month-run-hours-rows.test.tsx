@@ -617,10 +617,19 @@ describe('Add hours line', () => {
 })
 
 describe('Add a line', () => {
+  it('saves a manual expense as a reimbursement', async () => {
+    await openEditor(makeInvoice())
+    fireEvent.click(screen.getByRole('button', { name: 'Add reimbursement' }))
+    fireEvent.change(screen.getAllByPlaceholderText('Reimbursement description').at(-1)!, { target: { value: 'Filing cost' } })
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+    expect(sentLines().at(-1)).toMatchObject({ kind: 'reimbursement', label: 'Filing cost' })
+  })
+
   it('still creates a custom line for a true extra, and says what it is for', async () => {
     await openEditor(makeInvoice())
     expect(
-      screen.getByText('Prints below the sections. For hours, use Add hours line under a role above.'),
+      screen.getByText('Use Add a line for extra services, Add reimbursement for expenses, and Add hours line for time.'),
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add a line' }))
     fireEvent.change(screen.getAllByLabelText('Line description').at(-1)!, { target: { value: 'Setup' } })

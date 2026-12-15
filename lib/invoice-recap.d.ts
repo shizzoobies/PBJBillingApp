@@ -8,6 +8,7 @@
 
 export const RECAP_INVOICE_STATUSES: readonly string[]
 export const REIMBURSED_LINE_KINDS: readonly string[]
+export function isRecapExpense(line: { kind?: string; label?: string; carriedFromPeriod?: string }): boolean
 export const PREPAYMENT_LINE_KIND: string
 export const CREDIT_LINE_KINDS: readonly string[]
 
@@ -42,6 +43,7 @@ export interface InvoiceRecapRowShape {
   reimbursedTotal: number
   prepaymentTotal: number
   creditTotal: number
+  cardFeeTotal: number
   accountingTotal: number
   reimbursedLines?: Array<{ label: string; detail: string; amount: number; company: string | null }>
   prepaymentLines?: Array<{ label: string; detail: string; amount: number; period: string | null }>

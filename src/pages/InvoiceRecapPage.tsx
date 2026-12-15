@@ -195,6 +195,12 @@ export function InvoiceRecapPage({ ownerEstimate = false }: { ownerEstimate?: bo
                   <span>Reimbursed expenses</span>
                   <strong>{currency.format(row.reimbursedTotal)}</strong>
                 </div>
+                {row.cardFeeTotal ? (
+                  <div className="invoice-recap-total">
+                    <span>Card fees</span>
+                    <strong>{currency.format(row.cardFeeTotal)}</strong>
+                  </div>
+                ) : null}
                 {row.creditTotal < 0 ? (
                   <div className="invoice-recap-total">
                     <span>Credit applied</span>

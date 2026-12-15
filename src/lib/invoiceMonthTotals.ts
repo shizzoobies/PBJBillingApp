@@ -6,7 +6,7 @@
  * rows come from `buildInvoiceRecap` (lib/invoice-recap.js) - the same function
  * behind the staff Invoice Recap page - so the ribbon and that page can never
  * disagree: sent / processing / paid / overdue monthly invoices only, service =
- * total minus reimbursed, prepayment and credit-applied lines.
+ * total minus card fees, reimbursed, prepayment and credit-applied lines.
  */
 import { buildInvoiceRecap } from '../../lib/invoice-recap.js'
 import {
@@ -20,10 +20,11 @@ import { getBillingPeriodLabel } from './utils'
 export type InvoiceMonthTotals = {
   /** Sum of `total` over the month's sent monthly invoices. */
   monthTotal: number
-  /** Sum of each one's accounting side (total minus reimbursed, prepayment, credit). */
+  /** Sum of each one's accounting side (total minus card fees, reimbursed, prepayment, credit). */
   serviceTotal: number
   /** Sum of each one's reimbursed lines. */
   reimburseTotal: number
+  cardFeeTotal: number
   /** Distinct clients holding a sent invoice (a billing master counts once). */
   clientsInvoiced: number
   /** Clients still to invoice (no sent invoice yet), A to Z. */
@@ -93,6 +94,7 @@ export function summarizeInvoiceMonthTotals(
     .sort((a, b) => a.name.localeCompare(b.name))
   return {
     monthTotal: cents(rows.reduce((sum, row) => sum + row.total, 0)),
+    cardFeeTotal: cents(rows.reduce((sum, row) => sum + row.cardFeeTotal, 0)),
     serviceTotal: cents(rows.reduce((sum, row) => sum + row.accountingTotal, 0)),
     reimburseTotal: cents(rows.reduce((sum, row) => sum + row.reimbursedTotal, 0)),
     clientsInvoiced: invoiced.size,

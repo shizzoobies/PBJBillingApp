@@ -17,6 +17,7 @@ export interface InvoiceEstimateRow {
   detail: string | null
   /** Null when the estimate is unusable (never a made-up $0.00). */
   service: number | null
+  cardFee?: number
   reimburse: number
   /** Null when there is nothing to quote. */
   total: number | null
@@ -36,6 +37,7 @@ export interface InvoiceEstimate {
   period: string
   monthTotal: number
   serviceTotal: number
+  cardFeeTotal?: number
   reimburseTotal: number
   clients: InvoiceEstimateRow[]
 }

@@ -2157,7 +2157,7 @@ export function InvoiceMonthRun({
         </div>
         <div
           className="invoice-run-stat"
-          title="Excludes prepayments and credits applied; counts fees paid from credit."
+          title="Excludes card fees, prepayments and credits applied. Includes services paid from credit."
         >
           <span>Service total</span>
           <strong>{ribbonReady ? currency.format(ribbon.serviceTotal) : '—'}</strong>
@@ -2166,6 +2166,12 @@ export function InvoiceMonthRun({
           <span>Reimburse total</span>
           <strong>{ribbonReady ? currency.format(ribbon.reimburseTotal) : '—'}</strong>
         </div>
+        {ribbonReady && ribbon.cardFeeTotal ? (
+          <div className="invoice-run-stat">
+            <span>Card fees</span>
+            <strong>{currency.format(ribbon.cardFeeTotal)}</strong>
+          </div>
+        ) : null}
         <div className="invoice-run-stat">
           <span>Clients invoiced</span>
           <strong>{ribbonReady ? ribbon.clientsInvoiced : '—'}</strong>
@@ -3176,6 +3182,7 @@ function InvoiceLineRow({
         <input
           className="input"
           value={line.label}
+          placeholder={line.kind === 'reimbursement' ? 'Reimbursement description' : undefined}
           aria-label={blank ? `Description of new ${blank.title} row` : 'Line description'}
           readOnly={locked || busy}
           onChange={(event) => onChange(index, { label: event.target.value })}
@@ -5122,13 +5129,29 @@ function InvoiceEditor({
             <Plus size={15} />
             Add a line
           </button>
+          <button
+            type="button"
+            className="secondary-action"
+            disabled={savingDates}
+            onClick={() => {
+              setRetainerError(null)
+              setLines((current) => [
+                ...current,
+                { kind: 'reimbursement', label: '', detail: '', amount: 0 },
+              ])
+              setSaved(false)
+            }}
+          >
+            <Plus size={15} />
+            Add reimbursement
+          </button>
           {/* A true extra, not hours: it lands in the untitled charges that print
               below the sections. Said once, quietly, because the old surprise
               was an hours line turning up under Reimbursed Expenses. Only where
               the role rows above exist to be used instead. */}
           {hoursRowsOffered ? (
             <span className="invoice-run-line-help">
-              Prints below the sections. For hours, use Add hours line under a role above.
+              Use Add a line for extra services, Add reimbursement for expenses, and Add hours line for time.
             </span>
           ) : null}
           {/* The credit, offered and never taken. Disabled rather than hidden when
