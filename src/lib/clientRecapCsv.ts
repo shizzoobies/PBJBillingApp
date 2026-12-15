@@ -31,6 +31,7 @@ const PERIOD_TYPE_LABEL: Record<ClientRecap['periodType'], string> = {
 }
 
 const BILLING_TYPE_LABEL: Record<string, string> = {
+  mixed: 'Mixed billing',
   hourly: 'Hourly',
   subscription: 'Monthly subscription',
   annual: 'Annual',

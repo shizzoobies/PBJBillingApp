@@ -46,6 +46,7 @@ import {
   getAssignedTeamIds,
   localDateOnly,
   MONTH_NAMES,
+  getBillingPeriodLabel,
 } from '../lib/utils'
 
 const BILLING_LABELS: Record<BillingMode, string> = {
@@ -965,7 +966,7 @@ function ClientTable({
   plans: SubscriptionPlan[]
   query?: string
 }) {
-  const { data, applyTemplateToClient, setClientLifecycle } = useAppContext()
+  const { data, applyTemplateToClient, setClientLifecycle, billingPeriod } = useAppContext()
   const [modalClient, setModalClient] = useState<Client | null>(null)
   const [notesClient, setNotesClient] = useState<Client | null>(null)
   // Client whose "Track time" modal is open (start a timer without leaving the list).
@@ -1022,7 +1023,9 @@ function ClientTable({
             <th>Client</th>
             <th>Contact</th>
             <th>Stage</th>
-            {ownerMode ? <th>Billing</th> : null}
+            {ownerMode ? <th>Billing{billingPeriod && /^20\d\d-(0[1-9]|1[0-2])$/.test(billingPeriod) ? (
+              <div className="muted-text">Changes from {getBillingPeriodLabel(billingPeriod)}</div>
+            ) : null}</th> : null}
             {ownerMode ? <th>Rate</th> : null}
             <th>Assigned team</th>
             {ownerMode ? <th>Plans / services</th> : null}
@@ -1082,6 +1085,7 @@ function ClientTable({
                   <td>
                     <select
                       className="compact-input"
+                      aria-label={`Billing type for ${client.name}`}
                       onChange={(event) =>
                         onUpdatePlan(
                           client.id,

@@ -98,6 +98,7 @@ import {
   reorderChecklistSubItemsRequest,
   saveAppData,
   StaleWorkspaceApiError,
+  BillingMonthConflictApiError,
   ClientHasHistoryApiError,
   InvalidSaveDateApiError,
   setChecklistViewersRequest,
@@ -1085,6 +1086,15 @@ function App() {
             staleWorkspaceRef.current = true
             setStaleWorkspaceTitle('A client could not be deleted')
             setStaleWorkspaceDetail('Reload to put this client back. Nothing was deleted, and any change since your last save was not saved.')
+            setStaleWorkspaceMessage(error.message)
+            setDataSyncState('error')
+            saveWaitersRef.current = settleWorkspaceSaveWaiters(saveWaitersRef.current, null)
+            return
+          }
+          if (error instanceof BillingMonthConflictApiError) {
+            staleWorkspaceRef.current = true
+            setStaleWorkspaceTitle('Choose a later billing month')
+            setStaleWorkspaceDetail('Reload before trying again. Changes since the last save were not saved.')
             setStaleWorkspaceMessage(error.message)
             setDataSyncState('error')
             saveWaitersRef.current = settleWorkspaceSaveWaiters(saveWaitersRef.current, null)
@@ -4018,12 +4028,18 @@ function App() {
     updateWorkspaceData((current) => ({
       ...current,
       clients: current.clients.map((client) =>
-        client.id === clientId ? { ...client, billingMode, planId } : client,
+        client.id === clientId ? {
+          ...client, billingMode, planId, billingChangeMonth: billingPeriod,
+          ...(client.billingMode !== billingMode ? { canConfirmPreviousHourly: false } : {}),
+        } : client,
       ),
     }))
   }
 
   const updateClient = (clientId: string, patch: Partial<Client>) => {
+    if (['billingMode', 'hourlyRate', 'monthlyRate', 'annualRate', 'annualBillingMonth'].some(key => key in patch)) {
+      patch = { ...patch, billingChangeMonth: billingPeriod }
+    }
     updateWorkspaceData((current) => ({
       ...current,
       clients: current.clients.map((client) =>

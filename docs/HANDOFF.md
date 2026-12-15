@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-15. Two recap fixes await Alex's local review.** See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Both tickets remain In Progress on branch `codex/pbj-recap-review`. Approval covers local implementation and one local table only. Production remains on `3087c54`. Do not release, change client data, or sync voice without approval. Keep QuickBooks separate. Run `node scripts/prod/tracker-list.mjs --all` when checking New because the UI also maps raw sent requests to New.
+
 **2026-12-14. Both December 10 updates are live and Shipped.** Employee work review went first at `2d73fc7`, then recurring checklist review at `3087c54`. The optional `checklist_templates.retained_opening` column is live. Both approved voice syncs are complete, including Quick Feedback. QuickBooks payroll remains local on `codex/pbj-qbo-local`. See section 5 for verification.
 
 **2026-12-11. Quick Feedback is live.** Released at `47466f0`. The December 14 voice sync includes its instructions. [Quick Feedback plan](plans/quick-feedback.md)
@@ -1910,6 +1912,14 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-15. Built two local recap changes for review.** Both Updates were moved to In Progress. No production schema, client, invoice, integration, or deployment change.
+
+- `featreq-9fc8a2c2` at `3a99edbe` separates reimbursements and card fees from accounting services. Recognize only the known historical Ledger wording on custom lines and use Add reimbursement for future expenses. The $643.04 November example has $593.75 in services and $49.29 in reimbursements. Other custom services remain services.
+- `featreq-65c3f234` adds private `client_billing_history` for Client Recap and projections. Both stores capture prior and new terms by Billing month. The latest change in the same month wins. An earlier conflicting edit is refused to protect current fees. A year with multiple modes says Mixed billing. Missing hourly rates suppress incomplete mixed estimates. Existing issued invoice totals are untouched. A separate owner confirmation records an earlier hourly baseline only once. Verify the client's actual first monthly period with Brittany before using Billing > Rate and services > Already switched from hourly? No client was corrected automatically.
+- Local QA uses fictional data under `D:/PBJ Accounting Work/dec15-recap-checks` and the review launch page at http://127.0.0.1:4617/__local-review. Chrome covered Invoice Recap, Clients, Billing and Client Recap at 360, 768 and 1280 pixels, with keyboard expansion, a saved conversion, reload, cancellation, confirmation, November hourly $80 and December monthly $450, and a $530 year including CSV. Normal flow had no console errors. The deliberate backdated save produced a single 409 and no retry. Duplicate, invalid month, staff, preview and cross-origin requests were refused. The initial disposable fixture needed a reload after first-save normalization. Warmed the clean fixture before testing.
+- A loopback PostgreSQL 18.6 test initialized twice, tested stale writes, same-month changes, backdated rollback, unrelated saves and two competing confirmations. Exactly one confirmation succeeded. The server was stopped. Both money paths received independent review and fixes. One source-reading test window in recipe-first-step grew from 5000 to 6000 characters for conflict handling. Run releases individually only after approval including the production table for the second change. Each manifest needs its corresponding voice refresh.
+- Both local commits passed `npm run verify` including lint, TypeScript, Vite, 12,491 then 12,503 app tests, and 55 Cloudflare tests each. No pushes.
 
 **2026-12-14. Released and verified two Updates separately.** Alex approved both releases, the nullable JSONB field for the second release, and both agent refreshes. Each run of npm run verify passed lint, build and 55 Cloudflare tests. The app tests passed at 12,465 for the first release and 12,487 for the second. Health matched both commits, Postgres was ready, maintenance was off and the production assets matched the tested builds byte for byte. Historical Container log access returned 403. The approved alternative used authenticated Cloudflare rollout history, matching health and live feature checks. Startups took 4,124 ms and 4,471 ms with no exits. Both agent readbacks confirmed two updated documents and 16 tools.
 

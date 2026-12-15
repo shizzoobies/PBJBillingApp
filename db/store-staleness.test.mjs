@@ -366,6 +366,58 @@ beforeEach(async () => {
   await store.write(workspace())
 })
 
+describe('Client Recap billing history', () => {
+  const sample = { id:'c1', name:'Acme', billingMode:'hourly', hourlyRate:80 }
+  const changed = { ...sample, billingMode:'subscription', monthlyRate:450, billingChangeMonth:'2026-12' }
+
+  it('records the actual prior terms once and ignores payload history on a later save', async () => {
+    await store.write(workspace({clients: [{...sample}]}))
+    await store.write(workspace({clients: [{...changed}]}))
+    await store.write(workspace({clients: [{...changed}], clientBillingHistory:[{clientId:'c1', month:'2001-01'}]}))
+    expect(await store.listBillingHistory(['c1'])).toMatchObject([
+      {clientId:'c1', month:'2026-12',prior:{billingMode:'hourly', hourlyRate:80},next:{billingMode:'subscription',monthlyRate:450}},
+    ])
+    expect(await store.listBillingHistory(['c2'])).toEqual([])
+    const snapshot = await store.read()
+    expect(snapshot).not.toHaveProperty('clientBillingHistory')
+    expect(snapshot.clients[0]).not.toHaveProperty('billingChangeMonth')
+  })
+
+  it('preserves the latest client rate when an earlier edit conflicts', async () => {
+    await store.write(workspace({clients: [{...sample}]}))
+    await store.write(workspace({clients: [{...changed}]}))
+    const backdated = {...changed, monthlyRate: 320, billingChangeMonth:'2026-11'}
+    await expect(store.write(workspace({clients: [backdated]}))).rejects.toThrow(/already changed in 2026-12/)
+    expect((await store.read()).clients[0].monthlyRate).toBe(450)
+    expect(await store.listBillingHistory()).toHaveLength(1)
+    await store.write(workspace({clients: [{...changed, monthlyRate: 510}]}))
+    expect((await store.listBillingHistory())[1].next.monthlyRate).toBe(510)
+  })
+
+  it('allows a one-time earlier hourly baseline for a monthly client with a saved pin', async () => {
+    const disk = JSON.parse(await readFile(localDataPath, 'utf8'))
+    disk.clients = [{...changed, hourlyRatePeriod:'2026-06'}]
+    await writeFile(localDataPath, JSON.stringify(disk))
+    expect(await store.confirmEarlierHourly('c1', 'bad')).toBe(false)
+    expect(await store.confirmEarlierHourly('c1', '2026-12')).toBe(true)
+    expect(await store.confirmEarlierHourly('c1', '2026-08')).toBe(false)
+    expect(await store.listBillingHistory()).toMatchObject([{month:'2026-12',prior:{billingMode:'hourly'},next:{monthlyRate:450}}])
+  })
+
+  it('captures PostgreSQL values inside the same transaction before replacement', async () => {
+    const fake = fakePostgres({clientRows:[{id:'c1',billing_mode:'hourly',hourly_rate:'80.00'}]})
+    await postgresStore(fake).write(workspace({clients:[{...changed}]}))
+    const insert = /^insert into client_billing_history/i
+    const rows = fake.matching(insert)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].params.slice(0,2)).toEqual(['c1','2026-12'])
+    expect(JSON.parse(rows[0].params[2])).toMatchObject({billingMode:'hourly',hourlyRate:80})
+    expect(JSON.parse(rows[0].params[3])).toMatchObject({billingMode:'subscription',monthlyRate:450})
+    expect(fake.indexOf(insert)).toBeGreaterThan(fake.indexOf(/^begin/i))
+    expect(fake.indexOf(insert)).toBeLessThan(fake.indexOf(/^delete from clients/i))
+  })
+})
+
 describe('client billing agreements and advance receipts (file backend)', () => {
   const requestId = 'aaaaaaaa-bbbb-cccc-dddd'
   const sourceRef = 'manual:bbbbbbbb-cccc-dddd-eeee'
@@ -2132,13 +2184,19 @@ function fakePostgres({
     // to three selects, or stopped reading one of them, falls through to the empty
     // default and the test fails loudly.
     if (
-      /^select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history from clients$/i.test(
+      /^select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history, billing_mode, hourly_rate, custom_monthly_fee, monthly_rate, annual_rate, annual_billing_month from clients$/i.test(
         trimmed,
       )
     ) {
       return {
         rows: clientRows.map((row) => ({
           id: row.id,
+          billing_mode: row.billing_mode,
+          custom_monthly_fee: row.custom_monthly_fee,
+          hourly_rate: row.hourly_rate,
+          monthly_rate: row.monthly_rate,
+          annual_rate: row.annual_rate,
+          annual_billing_month: row.annual_billing_month,
           stripe_customer_id: row.stripe_customer_id ?? null,
           invoice_note: row.invoice_note ?? null,
           hourly_rate_period: row.hourly_rate_period,
@@ -2345,7 +2403,7 @@ function fakePostgres({
 
 /** The bulk save's single snapshot of the clients columns the payload may not write. */
 const CLIENT_SNAPSHOT_SELECT =
-  /^select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history from clients$/i
+  /^select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history, billing_mode, hourly_rate, custom_monthly_fee, monthly_rate, annual_rate, annual_billing_month from clients$/i
 
 function postgresStore(fake) {
   const pgStore = new AppDataStore()
@@ -28073,6 +28131,7 @@ function fakeProposalPostgres(
 ) {
   const statements = []
   const pool = {
+    async connect() { return { query: pool.query, release() {} } },
     async query(text, params) {
       const trimmed = String(text).trim()
       statements.push({ text: trimmed, params })

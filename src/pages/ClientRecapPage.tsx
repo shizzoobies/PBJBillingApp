@@ -36,6 +36,7 @@ const signed = (n: number, format: (value: number) => string) =>
 
 /** Her header note, verbatim intent: "Billing Type: Subscription/Hourly". */
 const BILLING_TYPE_LABEL: Record<string, string> = {
+  mixed: 'Mixed billing',
   hourly: 'Hourly',
   subscription: 'Monthly subscription',
   annual: 'Annual',
@@ -487,7 +488,11 @@ export function ClientRecapPage() {
                   its fee and its plans are single live values — so the old
                   warning stands for them, unchanged. */}
               {(recap.calendarMonthsInPeriod ?? recap.monthsInPeriod) > 1 ? (
-                recap.billing.billingMode === 'hourly' ? (
+                recap.billing.hasBillingHistory ? (
+                  <p className="recap-estimate-caption">
+                    Each month uses the billing terms in effect that month. Sent invoices keep their original amounts.
+                  </p>
+                ) : recap.billing.billingMode === 'hourly' ? (
                   <p className="recap-estimate-caption">
                     Priced at the rates in force each month — the rate month this client was on
                     at the time, not today's. A rate change part-way through the{' '}

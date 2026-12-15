@@ -4640,7 +4640,12 @@ td strong {
   text-decoration: underline;
 }
 
+.client-detail .client-section-body:has(.reimbursements-body) {
+  overflow-x: auto;
+}
+
 .client-detail {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 18px;

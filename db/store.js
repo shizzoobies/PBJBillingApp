@@ -64,6 +64,7 @@ import {
   normalizePlanCadence,
   preservedPlanCadence,
 } from '../lib/plan-cadence.js'
+import { checkBillingMonths, takeBillingEdits, billingChanges, monthlyFeeChange, lockBillingClient, previousHourlyBaseline, persistBillingChanges } from '../lib/client-billing-history.js'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../lib/firm-time.js'
 import { validReviewDay } from '../lib/client-review-calendar.js'
 import { originalScopeLines, includedScopeServiceIds } from '../lib/proposal-scope.js'
@@ -6882,6 +6883,12 @@ export class AppDataStore {
   async initialize() {
     if (this.pool) {
       await this.pool.query(`
+        create table if not exists client_billing_history (
+          revision bigserial primary key, client_id text not null, effective_period text not null,
+          prior_terms jsonb not null, next_terms jsonb not null, baseline boolean not null default false, recorded_at timestamptz not null default now()
+        )
+      `)
+      await this.pool.query(`
         create table if not exists client_scope_baselines (
           client_id text primary key, id uuid unique not null,
           proposal_date date, lines jsonb not null, recorded_at timestamptz not null, recorded_by text not null
@@ -10857,6 +10864,44 @@ export class AppDataStore {
     }
   }
 
+  // Never put the actual billing timeline on the shared app-data response.
+  async listBillingHistory(ids = null, db = this.pool) {
+    if (ids && !ids.length) return []
+    if (this.pool) {
+      const result = await db.query(
+        `select client_id as "clientId", effective_period as month, prior_terms as prior, next_terms as next
+         from client_billing_history where ($1::text[] is null or client_id = any($1::text[])) order by baseline desc, revision`,
+        [ids],
+      )
+      return result.rows
+    }
+    const data = await readJson(localDataPath)
+    return (data.clientBillingHistory ?? []).filter((row) => !ids || ids.includes(row.clientId))
+  }
+
+  async confirmEarlierHourly(clientId, month) {
+    if (this.pool) {
+      return this._withTransaction(async (db) => {
+        const client = await lockBillingClient(db, clientId)
+        const history = await this.listBillingHistory([clientId], db)
+        const row = previousHourlyBaseline(client, history, month)
+        if (!row) return false
+        await persistBillingChanges(db, [row])
+        return true
+      })
+    }
+    return enqueueFileOperation(localDataPath, async () => {
+      const data = JSON.parse(await readFile(localDataPath, 'utf8'))
+      const client = data.clients.find(c => c.id === clientId)
+      const saved = data.clientBillingHistory ?? []
+      const row = previousHourlyBaseline(client, saved.filter(item => item.clientId === clientId), month)
+      if (!row) return false
+      data.clientBillingHistory = [row, ...saved]
+      await fsWriteFile(localDataPath, JSON.stringify(data, null, 2))
+      return true
+    })
+  }
+
   async listClientRateAgreements(clientId = null) {
     if (this.pool) {
       const { rows } = await this.pool.query(`select id, revision, client_id, user_id, role, effective_period, rate, note, created_at, created_by
@@ -11021,6 +11066,7 @@ export class AppDataStore {
     // The afterWriteBack re-read neither writes back nor hands out a version
     // unless asked, so a plain read() does not fingerprint it at all.
     const persistedVersion = afterWriteBack && !captureVersion ? null : fileWorkspaceVersion(data)
+    delete data.clientBillingHistory
     if (!Array.isArray(data.checklistTemplates)) {
       const seed = await this.getSeedData()
       data.checklistTemplates = seed.checklistTemplates ?? []
@@ -11232,6 +11278,8 @@ export class AppDataStore {
     // dates, non-object records, missing arrays) is cleaned so one bad value
     // can't crash the bulk wipe-and-reinsert or persist unparseable data.
     data = sanitizeAppData(data)
+    delete data.clientBillingHistory
+    const billingEdits = takeBillingEdits(data.clients, firmToday().slice(0, 7))
 
     if (this.pool) {
       const rawClient = await this.pool.connect()
@@ -11611,11 +11659,18 @@ export class AppDataStore {
         const priorClients = new Map(
           (
             await client.query(
-              `select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history from clients`,
+              `select id, stripe_customer_id, invoice_note, hourly_rate_period, hourly_rate_history, billing_mode, hourly_rate, custom_monthly_fee, monthly_rate, annual_rate, annual_billing_month from clients`,
             )
           ).rows.map((row) => [
             row.id,
             {
+              id: row.id,
+              billingMode: row.billing_mode,
+              hourlyRate: row.hourly_rate,
+              monthlyRate: row.monthly_rate ?? row.custom_monthly_fee,
+              annualRate: row.annual_rate,
+              annualBillingMonth: row.annual_billing_month,
+              hourlyRatePeriod: row.hourly_rate_period,
               stripeCustomerId: row.stripe_customer_id ?? null,
               invoiceNote: row.invoice_note ?? null,
               ratePeriod: row.hourly_rate_period ?? null,
@@ -11623,6 +11678,8 @@ export class AppDataStore {
             },
           ]),
         )
+
+        await persistBillingChanges(client, billingChanges([...priorClients.values()], safeClients, billingEdits))
 
         // …and what an hourly client with NO stored pin falls back to. Not the
         // payload's pin — still ignored outright — but a default for the null,
@@ -12673,6 +12730,10 @@ export class AppDataStore {
         if (line) console.warn(line)
       }
 
+      const changes = billingChanges(previous?.clients, toPersist.clients, billingEdits)
+      checkBillingMonths(previous?.clientBillingHistory ?? [], changes)
+      const history = [...(previous?.clientBillingHistory ?? []), ...changes]
+      if (history.length) toPersist.clientBillingHistory = history
       const serialized = JSON.stringify(toPersist, null, 2)
       await fsWriteFile(localDataPath, serialized)
       // `returnVersion`, file half: the fingerprint of the file exactly as it
@@ -15616,22 +15677,28 @@ export class AppDataStore {
     if (!clientId) return false
     const rate = clampMoney(monthlyRate ?? 0)
     if (this.pool) {
-      const result = await this.pool.query(
-        `update clients set monthly_rate = $2, updated_at = now() where id = $1 returning id`,
-        [clientId, rate],
-      )
-      return (result.rowCount ?? 0) > 0
+      return this._withTransaction(async (db) => {
+        const before = await lockBillingClient(db, clientId)
+        const result = await db.query(
+          `update clients set monthly_rate = $2, updated_at = now() where id = $1 returning id`,
+          [clientId, rate],
+        )
+        if (!result.rowCount) return false
+        await persistBillingChanges(db, monthlyFeeChange(before, rate, firmToday().slice(0, 7)))
+        return true
+      })
     }
-    const data = await readJson(localDataPath)
-    let found = false
-    data.clients = (data.clients ?? []).map((client) => {
-      if (client.id !== clientId) return client
-      found = true
-      return { ...client, monthlyRate: rate }
+    return enqueueFileOperation(localDataPath, async () => {
+      const data = JSON.parse(await readFile(localDataPath, 'utf8'))
+      const client = data.clients.find(c => c.id === clientId)
+      if (!client) return false
+      const changes = monthlyFeeChange(client, rate, firmToday().slice(0, 7))
+      checkBillingMonths(data.clientBillingHistory ?? [], changes)
+      if (changes.length) data.clientBillingHistory = [...(data.clientBillingHistory ?? []), ...changes]
+      client.monthlyRate = rate
+      await fsWriteFile(localDataPath, JSON.stringify(data, null, 2))
+      return true
     })
-    if (!found) return false
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return true
   }
 
   /**
@@ -33850,6 +33917,7 @@ export class AppDataStore {
         const software = await this._addSoftwareExpenseRows(dbClient, clientId, lines)
         let monthlyRate = null
         if (fee) {
+          const before = await lockBillingClient(dbClient, clientId)
           const updated = await dbClient.query(
             fee.mode === 'add'
               ? `update clients set monthly_rate = coalesce(monthly_rate, custom_monthly_fee, 0) + $2, updated_at = now()
@@ -33859,6 +33927,7 @@ export class AppDataStore {
           )
           const after = updated.rows?.[0]?.monthly_rate
           monthlyRate = after === undefined || after === null ? null : Math.round(Number(after) * 100) / 100
+          await persistBillingChanges(dbClient, monthlyFeeChange(before, monthlyRate, firmToday().slice(0, 7)))
         }
         // A superseding letter's predecessor flips to Superseded in this same unit - a
         // compare-and-set on it still being this client's SIGNED letter (stage 4).
@@ -33912,6 +33981,9 @@ export class AppDataStore {
           // The read mapper's fallback: a client from before monthly_rate has its legacy custom fee.
           const before = Number(stored.monthlyRate ?? stored.customMonthlyFee) || 0
           monthlyRate = Math.round(clampMoney(fee.mode === 'add' ? before + fee.amount : fee.amount) * 100) / 100
+          const changes = monthlyFeeChange(stored, monthlyRate, firmToday().slice(0, 7))
+          checkBillingMonths(data.clientBillingHistory ?? [], changes)
+          if (changes.length) data.clientBillingHistory = [...(data.clientBillingHistory ?? []), ...changes]
           stored.monthlyRate = monthlyRate
         }
       }

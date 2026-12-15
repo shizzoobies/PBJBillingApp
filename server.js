@@ -118,6 +118,7 @@ import { createPendingActionStore } from './lib/pending-actions.js'
 import { capacity, clientProfitability, deadlines, timeSummary } from './lib/firm-analytics.js'
 import { buildMemoryDigest, safeEqual, verifyElevenLabsSignature } from './lib/voice.js'
 import { canLogEmployeeReview, isEmployeeReview, payrollOnlyReviewEntry } from './lib/employee-review-time.js'
+import { BillingMonthConflict, canConfirmHourly, periodPattern as validBillingMonth } from './lib/client-billing-history.js'
 import { buildClientRecap, buildMasterRecap, recapMonths } from './lib/client-recap.js'
 import {
   isMaintenanceMode,
@@ -6270,6 +6271,7 @@ const server = createServer(async (request, response) => {
           })
           return
         }
+        if (includeFinancials) data.clientBillingHistory = await appDataStore.listBillingHistory(masterSubs.map((sub) => sub.id))
         const activityInvoices = await loadActivityInvoices(masterSubs.map((sub) => sub.id))
         const subRecaps = []
         for (const sub of masterSubs) {
@@ -6324,6 +6326,7 @@ const server = createServer(async (request, response) => {
                 (recapClient?.billToClientId && invoice.clientId === recapClient.billToClientId),
             )
         : []
+      if (includeFinancials) data.clientBillingHistory = await appDataStore.listBillingHistory([clientId])
       const recap = buildClientRecap(data, {
         clientId,
         includeEmployeeReview,
@@ -6565,6 +6568,7 @@ const server = createServer(async (request, response) => {
         return
       }
       const data = await appDataStore.read()
+      data.clientBillingHistory = await appDataStore.listBillingHistory()
       const { billRateVersions } = await loadRateVersions(session)
       const invoices = await appDataStore.listInvoices({ period })
       // Last month's, for work pushed into this month (featreq-40697310).
@@ -11408,6 +11412,16 @@ const server = createServer(async (request, response) => {
         const { payrollWeekApprovals: _payrollRows, ...scopedData } = scopeAppDataForSession(scopingSession, data,
           canLogEmployeeReview(session.user, session.user.id) && !requestUrl.searchParams.get('previewAs') &&
           request.headers['x-preview-mode'] !== '1' && !request.headers['x-preview-as'])
+        if (session.user.role === 'owner' && scopingSession.user.id === session.user.id &&
+            request.headers['x-preview-mode'] !== '1' && !request.headers['x-preview-as'] && !requestUrl.searchParams.get('previewAs')) {
+          const candidates = (scopedData.clients ?? []).filter(c => c.billingMode === 'subscription' && c.hourlyRatePeriod)
+          if (candidates.length) {
+            const recorded = await appDataStore.listBillingHistory(candidates.map(c => c.id))
+            for (const candidate of candidates) {
+              if (canConfirmHourly(candidate, recorded.filter(r => r.clientId === candidate.id))) candidate.canConfirmPreviousHourly = true
+            }
+          }
+        }
         // THE PERSON'S LOCKED WEEKS (payroll approvals ship 3): a small DERIVED,
         // read-only list, never stored in the workspace and never carried by the
         // bulk save (the PUT below throws a copy away; `payrollWeekApprovals` is
@@ -11448,6 +11462,11 @@ const server = createServer(async (request, response) => {
         // was given, and it is thrown away here (the lock lives in
         // payroll_week_approvals, which only the approve / reopen / paid routes write).
         if (data && typeof data === 'object') delete data.payrollWeekLocks
+        if (Array.isArray(data?.clients) && data.clients.some(c => c?.billingChangeMonth !== undefined &&
+          (typeof c.billingChangeMonth !== 'string' || !validBillingMonth.test(c.billingChangeMonth)))) {
+          sendJson(response, 400, { error: 'Invalid billing month' })
+          return
+        }
 
         // Wipe guard: write() wipes-and-reinserts every table from this
         // payload, so a structurally-empty body (a client glitch, or an
@@ -11541,6 +11560,10 @@ const server = createServer(async (request, response) => {
           // code from `stale_workspace` on purpose: the tab's snapshot is not
           // out of date, a delete in it is simply not allowed, and the client
           // shows this sentence rather than the stale-tab one.
+          if (error instanceof BillingMonthConflict) {
+            sendJson(response, 409, { error: 'billing_month_conflict', message: error.message })
+            return
+          }
           if (error instanceof ClientHasHistoryError) {
             console.warn(`[bulk-save] REFUSED client delete from ${session.user.id}: ${error.message}`)
             sendJson(response, 409, { error: 'client_has_history', message: error.message })
@@ -20116,6 +20139,34 @@ const server = createServer(async (request, response) => {
         updated.name ?? clientId,
       )
       sendJson(response, 200, updated)
+      return
+    }
+
+    const previousHourly = normalizedPath.match(/^\/api\/clients\/([^/]+)\/previous-hourly$/)
+    if (previousHourly) {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || request.headers['x-preview-mode'] === '1' ||
+          request.headers['x-preview-as'] || requestUrl.searchParams.has('previewAs') || isCrossSiteOrigin(request)) {
+        sendJson(response, 403, { error: 'Owner access required outside preview' })
+        return
+      }
+      if (request.method !== 'POST') { sendJson(response, 405, { error: 'Method not allowed' }); return }
+      if (!String(request.headers['content-type'] || '').toLowerCase().includes('application/json')) {
+        sendJson(response, 415, { error: 'JSON required' })
+        return
+      }
+      const month = (await readJsonBody(request))?.month
+      if (typeof month !== 'string' || !validBillingMonth.test(month)) {
+        sendJson(response, 400, { error: 'Choose a valid billing month.' })
+        return
+      }
+      const recorded = await appDataStore.confirmEarlierHourly(decodeURIComponent(previousHourly[1]), month)
+      if (!recorded) {
+        sendJson(response, 409, { message: 'Check the first monthly billing month and reload. A billing change is already on file or this client is no longer eligible.' })
+        return
+      }
+      sendJson(response, 200, { recorded: true, month })
       return
     }
 

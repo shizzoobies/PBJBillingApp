@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ClientHasHistoryApiError, StaleWorkspaceApiError, saveAppData } from '../lib/api'
+import { BillingMonthConflictApiError, ClientHasHistoryApiError, StaleWorkspaceApiError, saveAppData } from '../lib/api'
 import { StaleWorkspaceNotice } from '../components/StaleWorkspaceNotice'
 import type { AppData } from '../lib/types'
 
@@ -27,7 +27,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('saveAppData and the two 409s', () => {
+describe('saveAppData conflicts', () => {
+  it('distinguishes a billing edit before the latest saved month', async () => {
+    const message = 'Billing already changed in 2026-12.'
+    vi.stubGlobal('fetch', vi.fn(async () => refusal('billing_month_conflict', message)))
+    const error = await saveAppData({} as AppData).catch((e) => e)
+    expect(error).toBeInstanceOf(BillingMonthConflictApiError)
+    expect(error.message).toBe(message)
+    expect(error.status).toBe(409)
+  })
+
   it('throws ClientHasHistoryApiError carrying the server sentence', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => refusal('client_has_history', SENTENCE)))
     const error = await saveAppData({} as AppData).catch((e) => e)

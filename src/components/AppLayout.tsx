@@ -237,7 +237,12 @@ export function AppLayout() {
               <span>Billing month</span>
               <input
                 aria-label="Billing month"
-                onChange={(event) => setBillingPeriod(event.target.value)}
+                min="2000-01"
+                max="2099-12"
+                required
+                onChange={(event) => {
+                  if (event.target.validity.valid && event.target.value) setBillingPeriod(event.target.value)
+                }}
                 type="month"
                 value={billingPeriod}
               />

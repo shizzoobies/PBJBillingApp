@@ -74,6 +74,7 @@ import {
   setClientAssignedTeamRequest,
   setClientInvoiceNote,
   setClientHourlyRatePeriod,
+  confirmPreviousHourly,
 } from '../lib/api'
 import {
   applyPackageConfirmText,
@@ -1172,7 +1173,10 @@ function BillingSectionBody({
   // The Packages row and the Plans / services chips read the same list of packages
   // (what is chosen decides which plans each one shows), so it is fetched once here.
   // Same conditions ApplyPackageField hides itself under; null until it arrives.
-  const { ownerMode } = useAppContext()
+  const { ownerMode, billingPeriod, previewMode } = useAppContext()
+  const [historyResult, setHistoryResult] = useState<{id: string; saved?: string; error?: string; busy?: boolean} | null>(null)
+  const result = historyResult?.id === client.id ? historyResult : null
+  const effective = /^20\d\d-(0[1-9]|1[0-2])$/.test(billingPeriod) ? getBillingPeriodLabel(billingPeriod) : ''
   const packagesHidden = !ownerMode || client.isBillingMaster === true || isInactiveClient(client)
   const [packages, setPackages] = useState<Package[] | null>(null)
   const [packagesError, setPackagesError] = useState('')
@@ -1196,6 +1200,33 @@ function BillingSectionBody({
 
   return (
     <div className="form-grid two-col">
+      {ownerMode && effective ? (
+        <div className="full-width muted-text" style={{ gridColumn: '1 / -1' }}>
+          Billing changes apply to Client Recap from <strong>{effective}</strong> forward.
+          To change the start month, choose Billing month at the top before editing.
+          {result?.saved ? (
+            <p role="status">Saved. Client Recap uses hourly billing before {result.saved}.</p>
+          ) : isMonthly && client.canConfirmPreviousHourly && !previewMode ? (
+            <details>
+              <summary>Already switched from hourly?</summary>
+              <p>Use this once if monthly billing began in {effective} and all earlier months were hourly.
+                Earlier months will use saved hourly rates. Issued invoices stay the same.</p>
+              {result?.error ? <p role="alert">{result.error}</p> : null}
+              <button type="button" className="secondary-action" disabled={result?.busy} onClick={async () => {
+                if (window.confirm(`For ${client.name}, use hourly billing before ${effective} and monthly billing from ${effective} forward in Client Recap? This records the starting point once.`)) {
+                  setHistoryResult({id: client.id, busy: true})
+                  try {
+                    await confirmPreviousHourly(client.id, billingPeriod)
+                    setHistoryResult({id: client.id, saved: effective})
+                  } catch (error) {
+                    setHistoryResult({id: client.id, error: error instanceof Error ? error.message : 'Could not save billing history.'})
+                  }
+                }
+              }}>Record earlier months as hourly</button>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       <SaveSelectField
         label="Billing type"
         value={client.billingMode}

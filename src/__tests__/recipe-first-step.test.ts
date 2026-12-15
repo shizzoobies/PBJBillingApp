@@ -270,7 +270,7 @@ describe('the pages and the app use the real Step 1 (source pins)', () => {
     const generate = app.slice(app.indexOf('const generateChecklistFromTemplate = async ('))
     expect(generate.slice(0, 900)).toContain('upsertChecklistById(current.checklists, created)')
     const saveNow = app.slice(app.indexOf('const saveNow = useCallback('))
-    expect(saveNow.slice(0, 5000)).toContain(
+    expect(saveNow.slice(0, 6000)).toContain(
       'settleWorkspaceSaveWaiters(saveWaitersRef.current, payload)',
     )
   })

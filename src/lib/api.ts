@@ -222,6 +222,8 @@ export class StaleWorkspaceApiError extends ApiError {
   }
 }
 
+export class BillingMonthConflictApiError extends ApiError {}
+
 /**
  * Thrown when the server refuses a bulk save because it would delete a client
  * that has time logged or invoices (409 `client_has_history`). Its own class,
@@ -292,6 +294,9 @@ export async function saveAppData(data: AppData): Promise<{ refetch: boolean }> 
           (body as { message?: string } | null)?.message ??
             'This tab is out of date — please reload.',
         )
+      }
+      if (code === 'billing_month_conflict') {
+        throw new BillingMonthConflictApiError(409, body.message)
       }
       if (code === 'client_has_history') {
         throw new ClientHasHistoryApiError(
@@ -1938,6 +1943,16 @@ export async function setClientHourlyRatePeriod(clientId: string, period: string
     throw new ApiError(response.status, message || `Failed to move the rates (${response.status})`)
   }
   return (await response.json()) as Client
+}
+
+export async function confirmPreviousHourly(clientId: string, month: string) {
+  const response = await apiFetch(`/api/clients/${encodeURIComponent(clientId)}/previous-hourly`, {
+    credentials: 'same-origin', method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ month }),
+  })
+  if (!response.ok) throw new ApiError(response.status, await safeErrorMessage(response) || 'Could not save billing history.')
+  const result = await response.json()
+  if (!result.recorded || result.month !== month) throw new Error('Reload to check the saved billing month.')
 }
 
 export async function addClientRateAgreementRequest(clientId: string, agreement: import('../../lib/client-rate-agreement.js').ClientRateAgreement) {
@@ -3877,6 +3892,7 @@ export type ClientRecap = {
   billing: {
     /** Null on a billing master — see {@link ClientRecap.client}. */
     billingMode: string | null
+    hasBillingHistory?: boolean
     hourlyRate: number | null
     monthlyRate: number | null
     monthsInPeriod: number

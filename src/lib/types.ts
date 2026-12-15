@@ -121,6 +121,9 @@ export type Client = {
   name: string
   contact: string
   billingMode: BillingMode
+  /** Billing-change commands last for this save only. History stays on the server. */
+  billingChangeMonth?: string
+  canConfirmPreviousHourly?: boolean
   hourlyRate: number
   /**
    * THE PIN: the month whose bill rates this client is charged at. Only
