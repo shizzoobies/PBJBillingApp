@@ -14607,6 +14607,37 @@ details.invoice-run-sent ul,
 }
 
 /* ---- Letters (featreq-5e195707) ---- */
+#letters .table-scroll {
+  overflow-x: auto;
+}
+
+.letter-delivery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line, #e5dfe6);
+  padding-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .letter-delivery {
+    padding-right: 40px;
+  }
+
+  .letter-delivery button {
+    white-space: normal;
+    height: auto;
+    min-height: 42px;
+    max-width: 100%;
+  }
+}
+
+.letter-delivery .muted-text {
+  margin: 8px 0 0;
+}
+
 .letters-editor textarea.input {
   line-height: 1.5;
   min-height: 140px;

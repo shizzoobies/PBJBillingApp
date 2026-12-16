@@ -177,7 +177,9 @@ export function EngagementEditorPage() {
 function EngagementEditor({ engagementId }: { engagementId: string }) {
   const { ownerMode, data, dataRefreshCount } = useAppContext()
   // A notice handed over by the page that opened this one (Accept on a proposal).
-  const arrivalNotice = (useLocation().state as { notice?: unknown } | null)?.notice
+  const arrival = useLocation().state as { notice?: unknown; reviewSignatureFor?: string } | null
+  const arrivalNotice = arrival?.notice
+  const fromLetters = arrival?.reviewSignatureFor === engagementId
   const [view, setView] = useState<EngagementView | null>(null)
   const [loadError, setLoadError] = useState('')
 
@@ -844,9 +846,11 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
 
             {editable ? (
               <>
-                <p className="muted-text">
+                {fromLetters ? (
+                  <p className="muted-text">Review the signer below. Cancel keeps your draft in Engagements.</p>
+                ) : <p className="muted-text">
                   {`Send asks who it goes to: the party's address is ticked, and you can choose the client's contacts or add an address for this send only. Replies go to ${replyTo}; nothing is copied to anyone else.`}
-                </p>
+                </p>}
                 <div className="button-row">
                   <button
                     type="button"
@@ -857,7 +861,7 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
                   >
                     Preview
                   </button>
-                  <button
+                  {!fromLetters && <button
                     type="button"
                     className="primary-action"
                     disabled={unsaved || busy !== ''}
@@ -870,10 +874,12 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
                         : engagement.status === 'sent'
                           ? 'Send again'
                           : 'Send'}
-                  </button>
+                  </button>}
                 </div>
 
                 <EsignPanel
+                  key={engagementId}
+                  startReview={fromLetters && engagement.status === 'draft'}
                   engagementId={engagementId}
                   partyName={partyName}
                   partyEmail={engagement.party.email}

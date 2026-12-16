@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-16. Letters is ready for local review only.** `featreq-28258f9e` is In Progress on `codex/pbj-letter-review`. Alex approved the two local choices. See [Letters signature review](plans/letters-signature-review-2026-12.md). Last release remains `f69680aa`. No deployment, production letter changes or voice refresh. QuickBooks stays local.
+
 **2026-12-15. Both recap fixes are live and Shipped.** Invoice Recap was released first at `3a99edb`, then Client Recap at `f69680a`. Alex approved the production billing-history table and both ElevenLabs refreshes. Do not assume or set a first monthly period for the prior conversion. The owner must confirm it. QuickBooks remains separate and local. See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Use `node scripts/prod/tracker-list.mjs --all` to include raw sent requests displayed as New.
 
 **2026-12-14. Both December 10 updates are live and Shipped.** Employee work review went first at `2d73fc7`, then recurring checklist review at `3087c54`. The optional `checklist_templates.retained_opening` column is live. Both approved voice syncs are complete, including Quick Feedback. QuickBooks payroll remains local on `codex/pbj-qbo-local`. See section 5 for verification.
@@ -1912,6 +1914,14 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-16. Separate signer review from PDF email in Letters (local)
+
+The Dec 16 log shows a PDF marked sent at 2:04 pm Eastern. Delivery is unconfirmed. The amendment was later voided without a signature request. Voiding cannot recall an email. No resend or client contact was attempted.
+
+For one selected client, Prepare for signature checks availability, creates an unsent draft and opens the signer and preview in Engagements. Cancel keeps the draft. Email PDF only confirms recipients and explains that no signature is requested, including retries and resends. No API or schema change. Manifest updated locally.
+
+`npm run verify` passed lint, TypeScript, build, 12,509 tests in 530 files and 55 Cloudflare tests. Two review passes found no new delivery bypass. Local Chrome checked /letters and the draft editor at 360, 768 and 1280 pixels with fictional records, keyboard navigation, focus, both cancellations and no horizontal page overflow or console errors. Each final action reached only its intended mocked endpoint. Real delivery remains untested and blocked in the review fixture. Await Alex's review before release.
 
 **2026-12-15. Released the recap fixes individually.** Both exact commits passed npm run verify with the review dependencies in isolated archives. Both GitHub verification and deployment workflows passed. Health matched, maintenance stayed off, deployed JS and CSS matched the verified builds, signed-out requests were refused, and no QuickBooks sync controls shipped. Historical Container logs returned 403. The approved authenticated rollout checks showed zero exits, with startups in 10.180 and 4.126 seconds respectively. Chrome logged four asynchronous message-channel errors during the session. The figures and controls worked.
 

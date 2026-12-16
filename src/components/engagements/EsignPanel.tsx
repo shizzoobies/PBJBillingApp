@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   engagementEsignPdfUrl,
   finishEngagementEsignRequest,
@@ -56,6 +56,7 @@ export function EsignPanel({
   replyTo = '',
   templateHash,
   canSend,
+  startReview = false,
   disabled = false,
   refreshKey = 0,
   engagementSigned = false,
@@ -74,6 +75,7 @@ export function EsignPanel({
   templateHash: string
   /** The letter can be sent (a draft or sent letter, saved). Signed and void ones only show their status. */
   canSend: boolean
+  startReview?: boolean
   /** Something else on the page is running, or there are unsaved edits. */
   disabled?: boolean
   /** Changes when another tab or session changed data (the requests are read again). */
@@ -93,7 +95,16 @@ export function EsignPanel({
   const [status, setStatus] = useState<EsignStatus | null>(null)
   const [requests, setRequests] = useState<SignatureRequest[] | null>(null)
   const [busy, setBusy] = useState<'' | 'send' | 'remind' | 'finish'>('')
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState(startReview)
+  const reviewHeading = useRef<HTMLHeadingElement>(null)
+  const focusOnArrival = useRef(startReview)
+  useEffect(() => {
+    if (focusOnArrival.current && status && requests && reviewHeading.current) {
+      focusOnArrival.current = false
+      reviewHeading.current.focus({ preventScroll: true })
+      reviewHeading.current.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+    }
+  }, [status, requests])
   // A refusal's list of who may sign as it is now (the confirm reopens on it), and a key that remounts the confirm.
   const [freshSigners, setFreshSigners] = useState<InvoiceRecipientDetail[] | null>(null)
   const [confirmKey, setConfirmKey] = useState(0)
@@ -140,7 +151,9 @@ export function EsignPanel({
   if (status === null || requests === null) return null
   const latest = requests[0] ?? null
   const active = requests.find((request) => esignIsActive(request)) ?? null
-  if (!status.configured && !latest) return null
+  if (!status.configured && !latest) {
+    return startReview ? <p role="alert">E-signature is unavailable. Your draft is saved. Nothing was sent.</p> : null
+  }
 
   const remindedToday = Boolean(
     active?.lastRemindedAt && dateOnlyInZone(new Date(active.lastRemindedAt)) === firmToday(),
@@ -253,7 +266,7 @@ export function EsignPanel({
 
   return (
     <div className="esign-panel" aria-label="E-signature">
-      <h3>E-signature</h3>
+      <h3 ref={reviewHeading} tabIndex={-1}>E-signature</h3>
       {latest ? (
         <p className="esign-status">
           <EsignBadge request={latest} />
@@ -293,7 +306,7 @@ export function EsignPanel({
         </p>
       ) : null}
 
-      {confirming ? (
+      {confirming && canStart && !letterClosed ? (
         <EsignSendConfirm
           key={confirmKey}
           engagementId={engagementId}
@@ -304,9 +317,12 @@ export function EsignPanel({
           templateHash={templateHash}
           replyTo={replyTo}
           fresh={freshSigners}
-          busy={busy !== ''}
+          busy={disabled || busy !== ''}
           onSend={(chosen, markdownHash) => void send(chosen, markdownHash)}
-          onCancel={closeConfirm}
+          onCancel={() => {
+            closeConfirm()
+            reviewHeading.current?.focus()
+          }}
         />
       ) : (
         <div className="button-row">

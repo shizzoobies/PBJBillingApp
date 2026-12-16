@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { AppContextValue } from '../AppContext'
 import { LetterPreviewModal } from '../components/LetterPreviewModal'
@@ -21,6 +21,8 @@ import {
 
 vi.mock('../AppContext', () => ({ useAppContext: () => contextValue }))
 vi.mock('../lib/api', () => ({
+  createAmendmentRequest: (...args: unknown[]) => api.createAmendmentRequest(...args),
+  esignStatusRequest: () => api.esignStatusRequest(),
   listLettersRequest: (...args: unknown[]) => api.listLettersRequest(...args),
   createLetterRequest: (...args: unknown[]) => api.createLetterRequest(...args),
   renameLetterRequest: (...args: unknown[]) => api.renameLetterRequest(...args),
@@ -148,6 +150,8 @@ async function renderPage() {
 
 beforeEach(() => {
   setClients(CLIENTS)
+  api.createAmendmentRequest = vi.fn(async () => ({ id: 'eng-new' }))
+  api.esignStatusRequest = vi.fn(async () => ({ configured: true }))
   api.listLettersRequest = vi.fn(async () => listState())
   api.createLetterRequest = vi.fn()
   api.renameLetterRequest = vi.fn()
@@ -183,7 +187,7 @@ describe('the editor', () => {
     expect(screen.getByLabelText('Subject')).toHaveValue('Your {{next_year}} 1099s')
     expect(screen.getByLabelText('Email body')).toHaveValue('Hi {{client_name}},\n\nThe letter is attached.')
     expect(screen.getByLabelText('Letter body')).toHaveValue('Dear {{client_name}},\n\nOur fee is {{fee}}.')
-    expect(screen.getByText('This is the email. The letter rides along as a PDF.')).toBeInTheDocument()
+    expect(screen.getByText('For PDF email only. The letter is attached as a PDF.')).toBeInTheDocument()
     expect(screen.getByText(/Blank lines start a new paragraph/)).toBeInTheDocument()
     expect(screen.getByText(/replies go to brittany@pbjsa.com/)).toBeInTheDocument()
     expect(screen.getByText(/Last saved Oct 8, 2026 by Brittany/)).toBeInTheDocument()
@@ -327,11 +331,11 @@ describe('the editor', () => {
     api.listLetterSendsRequest = vi.fn(async () => [])
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    expect(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 1 client' })).toBeEnabled()
     expect(screen.getAllByRole('button', { name: 'Preview' })[0]).toBeEnabled()
 
     fireEvent.change(screen.getByLabelText('Letter body'), { target: { value: 'changed' } })
-    expect(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 1 client' })).toBeDisabled()
     for (const preview of screen.getAllByRole('button', { name: 'Preview' })) expect(preview).toBeDisabled()
     expect(screen.getByText('Save the letter to preview or send it.')).toBeInTheDocument()
   })
@@ -458,7 +462,7 @@ describe('the letters list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "Engagement 2027" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await waitFor(() =>
       expect(api.sendLettersRequest).toHaveBeenCalledWith('letter-2', { clientIds: ['c-acme'], templateHash: 'hash-L2' }),
     )
@@ -491,7 +495,7 @@ describe('the letters list', () => {
       expect(screen.getByRole('button', { name: 'Engagement 2027' })).toHaveAttribute('aria-pressed', 'true'),
     )
     expect(screen.getByLabelText('Subject')).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Send "Engagement 2027" to 0 clients' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 0 clients' })).toBeDisabled()
   })
 
   it('renames the chosen letter and shows the server sentence when the name is taken', async () => {
@@ -632,10 +636,10 @@ describe('the client picker', () => {
     expect(screen.getByLabelText('Select Acme Books')).toBeChecked()
     expect(screen.getByLabelText('Select KLC North')).toBeChecked()
     expect(screen.getByLabelText('Select No Email Co')).not.toBeChecked()
-    expect(screen.getByRole('button', { name: 'Send "1099 Filing" to 3 clients' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 3 clients' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getByText('0 selected')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send "1099 Filing" to 0 clients' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 0 clients' })).toBeDisabled()
   })
 
   // Brittany's leftovers: a row ticked, then hidden by a search or a filter, is still sent.
@@ -650,10 +654,10 @@ describe('the client picker', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'onboarding' } })
     expect(screen.queryByText('Acme Books')).not.toBeInTheDocument()
     expect(screen.getByText('2 selected (1 hidden)')).toBeInTheDocument()
-    const send = screen.getByRole('button', { name: 'Send "1099 Filing" to 2 clients (1 hidden)' })
+    const send = screen.getByRole('button', { name: 'Email PDF only to 2 clients (1 hidden)' })
     fireEvent.click(send)
     expect(confirm).toHaveBeenCalledWith(
-      'Send "1099 Filing" to 2 clients (1 hidden)? Each gets your email with the letter attached as a PDF. Replies go to brittany@pbjsa.com. Also sending to (not in the list right now): Acme Books. Recipients - Acme Books: pat@acme.test; Onboarding Co: new@onb.test.',
+      'Email the PDF for "1099 Filing" to 2 clients (1 hidden) now? This sends the PDF immediately without a signature request. Replies go to brittany@pbjsa.com. Also sending to (not in the list right now): Acme Books. Recipients - Acme Books: pat@acme.test; Onboarding Co: new@onb.test.',
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Untick hidden' }))
@@ -674,7 +678,7 @@ describe('the client picker', () => {
     expect(screen.getByText('1 selected (1 hidden)')).toBeInTheDocument()
     // Send still sends it: she may have hidden it on purpose.
     mockConfirm(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client (1 hidden)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client (1 hidden)' }))
     await waitFor(() =>
       expect(api.sendLettersRequest).toHaveBeenCalledWith('default', { clientIds: ['c-old'], templateHash: 'hash-1' }),
     )
@@ -760,7 +764,7 @@ describe('the client picker', () => {
       })
       await renderPage()
       fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 11 clients' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 11 clients' }))
       expect(await screen.findByText('The server is down.')).toBeInTheDocument()
       expect(screen.getByText(/KLC North was skipped because KLC Holdings was in this batch, but KLC Holdings's letter did not go/)).toBeInTheDocument()
     })
@@ -790,7 +794,7 @@ describe('the client picker', () => {
       api.sendLettersRequest = vi.fn(async () => ({ results: answers.shift() ?? [], sent: 0, failed: 0, skipped: 1 }))
       await renderPage()
       fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 11 clients' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 11 clients' }))
       expect(
         await screen.findByText(/KLC North was skipped because KLC Holdings was in this batch, but KLC Holdings's letter did not go/),
       ).toBeInTheDocument()
@@ -817,7 +821,7 @@ describe('the client picker', () => {
       }))
       await renderPage()
       fireEvent.click(screen.getByLabelText('Select KLC North'))
-      fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
       expect(await screen.findByText(/Not sent: KLC North bills through KLC Holdings, which is in this batch/)).toBeInTheDocument()
     })
   })
@@ -886,12 +890,12 @@ describe('a send that never finished', () => {
     const confirm = mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(await screen.findByText(/started at Oct 8, 2:05 PM and never finished/)).toBeInTheDocument()
     expect(screen.queryByText(/Already sent today/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Send again anyway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF again anyway' }))
     expect(confirm).toHaveBeenLastCalledWith(
-      'Send "1099 Filing" to Acme Books again? An earlier send to them never finished, so check that it did not go out first. It goes to pat@acme.test.',
+      'Email the PDF for "1099 Filing" to Acme Books again without a signature request? An earlier send to them never finished, so check that it did not go out first. It goes to pat@acme.test.',
     )
     await waitFor(() =>
       expect(api.sendLettersRequest).toHaveBeenLastCalledWith('default', { clientIds: ['c-acme'], templateHash: 'hash-1', resendToday: true }),
@@ -916,9 +920,9 @@ describe('a send that never finished', () => {
     }))
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(await screen.findByText(/Not sent: A send to Acme Books is running right now/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Send again anyway' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Email PDF again anyway' })).not.toBeInTheDocument()
   })
 })
 
@@ -953,7 +957,7 @@ describe('choosing who a client\'s letter goes to', () => {
     expect(within(row).getByText('tia@two.test')).toBeInTheDocument()
     expect(within(row).getByText('Chosen for this send')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Select Two Co'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     // The confirm names the final list for a client whose list she changed.
     expect((confirm as Mock).mock.calls[0][0]).toContain('Two Co: tia@two.test')
     await waitFor(() =>
@@ -977,7 +981,7 @@ describe('choosing who a client\'s letter goes to', () => {
     const row = screen.getByText('Two Co').closest('tr') as HTMLElement
     expect(within(row).getByText('tia@two.test, office@two.test, ap@other.test (this send only)')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Select Two Co'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await waitFor(() =>
       expect((api.sendLettersRequest as Mock).mock.calls[0][1].recipients).toEqual({
         'c-two': { to: ['tia@two.test', 'office@two.test'], extra: ['ap@other.test'] },
@@ -999,7 +1003,7 @@ describe('choosing who a client\'s letter goes to', () => {
     mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Two Co'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await waitFor(() =>
       expect(api.sendLettersRequest).toHaveBeenCalledWith('default', { clientIds: ['c-two'], templateHash: 'hash-1' }),
     )
@@ -1021,13 +1025,13 @@ describe('choosing who a client\'s letter goes to', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Use 1 address' }))
     fireEvent.click(screen.getByLabelText('Select Two Co'))
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 2 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 2 clients' }))
     expect((confirm as Mock).mock.calls[0][0]).toContain('Recipients - Two Co: tia@two.test; Acme Books: pat@acme.test.')
   })
 
   it('a failed client keeps its narrowed choice: "Send again to the N that failed" posts it again; a sent one drops it', async () => {
     twoOnFile()
-    mockConfirm(true)
+    const confirm = mockConfirm(true)
     api.sendLettersRequest = vi
       .fn()
       .mockResolvedValueOnce({
@@ -1047,8 +1051,13 @@ describe('choosing who a client\'s letter goes to', () => {
     fireEvent.click(dialog.getByRole('checkbox', { name: /office@two.test/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Use 1 address' }))
     fireEvent.click(screen.getByLabelText('Select Two Co'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Send again to the 1 that failed' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
+    const retry = await screen.findByRole('button', { name: 'Retry 1 failed PDF email' })
+    confirm.mockReturnValueOnce(false)
+    fireEvent.click(retry)
+    expect(api.sendLettersRequest).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('without a signature request'))
+    fireEvent.click(retry)
     await waitFor(() => expect(api.sendLettersRequest).toHaveBeenCalledTimes(2))
     const calls = (api.sendLettersRequest as Mock).mock.calls
     expect(calls[1][1].recipients).toEqual({ 'c-two': { to: ['tia@two.test'], extra: [] } })
@@ -1087,7 +1096,7 @@ describe('choosing who a client\'s letter goes to', () => {
       data: { ...contextValue.data, contacts: [{ id: 'ct-1', name: 'Tia Two', email: 'tia.new@two.test' }] },
     } as unknown as AppContextValue
     fireEvent.click(screen.getByLabelText('Select Two Co'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(await screen.findByText(/An address is no longer on file - click Change to pick again\./)).toBeInTheDocument()
     // The stale tick is gone; the added address stays.
     const row = screen.getByLabelText('Select Two Co').closest('tr') as HTMLElement
@@ -1104,6 +1113,63 @@ describe('choosing who a client\'s letter goes to', () => {
   })
 })
 
+describe('signature preparation', () => {
+  const prepare = () => screen.getByRole('button', { name: 'Prepare for signature' })
+  it('creates just one draft and opens the review for that draft, without any delivery', async () => {
+    function Destination() {
+      const location = useLocation()
+      return <p>{location.pathname} {location.state?.reviewSignatureFor}</p>
+    }
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<LettersPage />} />
+      <Route path="/engagements/:id" element={<Destination />} />
+    </Routes></MemoryRouter>)
+    await screen.findByDisplayValue('Your {{next_year}} 1099s')
+    expect(prepare()).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('Select Acme Books'))
+    const button = prepare()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(await screen.findByText('/engagements/eng-new eng-new')).toBeInTheDocument()
+    expect(api.createAmendmentRequest).toHaveBeenCalledTimes(1)
+    expect(api.createAmendmentRequest).toHaveBeenCalledWith('c-acme', 'default')
+    expect(api.sendLettersRequest).not.toHaveBeenCalled()
+  })
+  it('requires one visible client and a saved template', async () => {
+    await renderPage()
+    fireEvent.click(screen.getByLabelText('Select Acme Books'))
+    fireEvent.click(screen.getByLabelText('Select Onboarding Co'))
+    expect(prepare()).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('Select Onboarding Co'))
+    fireEvent.change(screen.getByPlaceholderText('Search clients'), { target: { value: 'Onboarding' } })
+    expect(prepare()).toBeDisabled()
+    fireEvent.change(screen.getByPlaceholderText('Search clients'), { target: { value: '' } })
+    expect(prepare()).toBeEnabled()
+    fireEvent.change(screen.getByDisplayValue('Your {{next_year}} 1099s'), { target: { value: 'Unsaved' } })
+    expect(prepare()).toBeDisabled()
+  })
+  it('never falls back to PDF email if e-signature or draft creation fails', async () => {
+    api.esignStatusRequest.mockResolvedValueOnce({ configured: false })
+    api.createAmendmentRequest.mockRejectedValueOnce(new Error('offline'))
+    await renderPage()
+    fireEvent.click(screen.getByLabelText('Select Acme Books'))
+    fireEvent.click(prepare())
+    await screen.findByText(/E-signature is unavailable/)
+    expect(api.createAmendmentRequest).not.toHaveBeenCalled()
+    fireEvent.click(prepare())
+    await screen.findByText(/Could not open signer review/)
+    expect(prepare()).toBeEnabled()
+    expect(api.sendLettersRequest).not.toHaveBeenCalled()
+  })
+  it('prevents either action in preview', async () => {
+    contextValue = { ...contextValue, previewMode: true }
+    await renderPage()
+    fireEvent.click(screen.getByLabelText('Select Acme Books'))
+    expect(prepare()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Email PDF only to 1 client' })).toBeDisabled()
+  })
+})
+
 describe('sending', () => {
   const ids = (call: unknown[]) => (call[1] as { clientIds: string[] }).clientIds
 
@@ -1111,10 +1177,10 @@ describe('sending', () => {
     const confirm = mockConfirm(false)
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(confirm).toHaveBeenCalledWith(
       // featreq-34627da1: the confirm names every client's final recipients.
-      'Send "1099 Filing" to 1 client? Each gets your email with the letter attached as a PDF. Replies go to brittany@pbjsa.com. Recipients - Acme Books: pat@acme.test.',
+      'Email the PDF for "1099 Filing" to 1 client now? This sends the PDF immediately without a signature request. Replies go to brittany@pbjsa.com. Recipients - Acme Books: pat@acme.test.',
     )
     expect(api.sendLettersRequest).not.toHaveBeenCalled()
   })
@@ -1123,7 +1189,7 @@ describe('sending', () => {
     mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 3 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 3 clients' }))
     await screen.findByText('3 sent, 0 skipped, 0 failed.')
     expect(api.sendLettersRequest).toHaveBeenCalledTimes(1)
     expect(api.sendLettersRequest).toHaveBeenCalledWith('default', {
@@ -1150,7 +1216,7 @@ describe('sending', () => {
     }))
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 3 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 3 clients' }))
     await screen.findByText('3 sent, 0 skipped, 0 failed.')
     const links = screen.getAllByRole('link', { name: 'View in Engagements' })
     expect(links).toHaveLength(1)
@@ -1171,7 +1237,7 @@ describe('sending', () => {
     mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 12 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 12 clients' }))
     await screen.findByText('12 sent, 0 skipped, 0 failed.')
     const calls = (api.sendLettersRequest as Mock).mock.calls
     expect(calls.map(ids).map((chunk) => chunk.length)).toEqual([10, 2])
@@ -1197,11 +1263,11 @@ describe('sending', () => {
     const confirm = mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await screen.findByText(/Already sent today\./)
-    fireEvent.click(screen.getByRole('button', { name: 'Send again anyway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF again anyway' }))
     expect(confirm).toHaveBeenLastCalledWith(
-      'Send "1099 Filing" to Acme Books again? It was already sent today. It goes to pat@acme.test.',
+      'Email the PDF for "1099 Filing" to Acme Books again without a signature request? It was already sent today. It goes to pat@acme.test.',
     )
     await waitFor(() =>
       expect(api.sendLettersRequest).toHaveBeenLastCalledWith('default', {
@@ -1240,9 +1306,9 @@ describe('sending', () => {
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
     fireEvent.click(screen.getByLabelText('Select KLC North'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 2 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 2 clients' }))
     await screen.findByText(/Already sent today\./)
-    const again = () => screen.getAllByRole('button', { name: 'Send again anyway' })
+    const again = () => screen.getAllByRole('button', { name: 'Email PDF again anyway' })
     expect(again()).toHaveLength(2)
     for (const button of again()) expect(button).toBeEnabled()
     fireEvent.change(screen.getByLabelText('Letter body'), { target: { value: 'changed' } })
@@ -1274,9 +1340,9 @@ describe('sending', () => {
     mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 3 clients' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 3 clients' }))
     await screen.findByText(/Failed: Email provider refused the message \(422\)\./)
-    fireEvent.click(screen.getByRole('button', { name: 'Send again to the 1 that failed' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry 1 failed PDF email' }))
     await waitFor(() => expect(api.sendLettersRequest).toHaveBeenCalledTimes(2))
     expect((api.sendLettersRequest as Mock).mock.calls[1][1]).toEqual({
       clientIds: ['c-sub'],
@@ -1298,7 +1364,7 @@ describe('sending', () => {
     expect(api.fetchLetterTemplate).toHaveBeenCalledTimes(1)
     api.fetchLetterTemplate = vi.fn(async () => templateState({ subject: 'Someone else saved this' }, 'hash-9'))
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(
       await screen.findByText('The letter changed since this page loaded. Nothing was sent. Reload and send again.'),
     ).toBeInTheDocument()
@@ -1310,11 +1376,11 @@ describe('sending', () => {
     mockConfirm(true)
     await renderPage()
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await screen.findByText('1 sent, 0 skipped, 0 failed.')
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
     fireEvent.click(screen.getByLabelText('Select KLC North'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     await screen.findByText(/Sent to c-sub@x.test/)
     expect(screen.queryByText(/Sent to c-acme@x.test/)).not.toBeInTheDocument()
     expect(screen.getAllByRole('listitem').filter((item) => item.textContent?.includes('Sent to'))).toHaveLength(1)
@@ -1325,7 +1391,7 @@ describe('sending', () => {
     await renderPage()
     api.listLetterSendsRequest = vi.fn(async () => [sendRecord({})])
     fireEvent.click(screen.getByLabelText('Select Acme Books'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send "1099 Filing" to 1 client' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Email PDF only to 1 client' }))
     expect(await screen.findByText('Oct 8, 2026')).toBeInTheDocument()
   })
 })

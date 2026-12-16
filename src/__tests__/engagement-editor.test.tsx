@@ -126,9 +126,9 @@ function mockConfirm(answer: boolean) {
   return confirm
 }
 
-async function renderEditor() {
+async function renderEditor(reviewSignatureFor?: string) {
   render(
-    <MemoryRouter initialEntries={['/engagements/eng-1']}>
+    <MemoryRouter initialEntries={[{ pathname: '/engagements/eng-1', state: { reviewSignatureFor } }]}>
       <Routes>
         <Route path="/engagements/:engagementId" element={<EngagementEditorPage />} />
       </Routes>
@@ -1465,6 +1465,25 @@ describe('e-signature', () => {
   const withRequests = (...requests: SignatureRequest[]) => {
     api.listEngagementEsignRequests = vi.fn(async () => requests)
   }
+
+  it('opens signer review from Letters, with no PDF delivery or automatic request, and keeps the draft on cancel', async () => {
+    configured()
+    await renderEditor('eng-1')
+    const review = await screen.findByRole('group', { name: 'Confirm send for signature' })
+    expect(await within(review).findByRole('button', { name: 'Send for signature to pat@acme.test' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Send for signature' })).toBeEnabled()
+    expect(api.sendEngagementEsignRequest).not.toHaveBeenCalled()
+    expect(api.sendEngagementRequest).not.toHaveBeenCalled()
+  })
+
+  it('ignores review state for a different letter', async () => {
+    configured()
+    await renderEditor('eng-other')
+    expect(await screen.findByRole('button', { name: 'Send for signature' })).toBeEnabled()
+    expect(screen.queryByRole('group', { name: 'Confirm send for signature' })).toBeNull()
+  })
 
   it('is hidden when SignWell is not set up and the letter has no request', async () => {
     await renderEditor()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { ListSearch } from '../components/ListSearch'
 import { LetterPreviewModal } from '../components/LetterPreviewModal'
@@ -16,6 +16,8 @@ import { RecipientPicker } from '../components/RecipientPicker'
 import { recipientListLabel } from '../lib/recipientSelection'
 import type { InvoiceRecipientDetail } from '../lib/utils'
 import {
+  createAmendmentRequest,
+  esignStatusRequest,
   createLetterRequest,
   deleteLetterRequest,
   fetchLetterTemplate,
@@ -95,7 +97,15 @@ type PickerRow = {
  * disabled while the editor holds unsaved text.
  */
 export function LettersPage() {
-  const { ownerMode, data, dataRefreshCount } = useAppContext()
+  const { ownerMode, data, dataRefreshCount, previewMode } = useAppContext()
+  const navigate = useNavigate()
+  const [preparing, setPreparing] = useState(false)
+  const preparingRef = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   // The saved letters, and the one being edited, previewed and sent.
   const [letters, setLetters] = useState<LetterSummary[] | null>(null)
@@ -544,7 +554,7 @@ export function LettersPage() {
         done += chunk.length
         // A choice is for its send: once that client's letter went, the next send starts from
         // everyone on file again. A client that failed or was skipped keeps hers, so "Send
-        // again to the N that failed" and Send again post the same narrowed list.
+        // again" and PDF retries use the same narrowed list.
         const wentOut = new Set(answer.results.filter((result) => result.status === 'sent').map((result) => result.clientId))
         if (wentOut.size > 0) {
           setRecipientChoices((current) =>
@@ -602,21 +612,52 @@ export function LettersPage() {
     }
   }
 
-  const sendSelected = async () => {
-    if (chosen.length === 0) return
+  // A signature starts as an unsent draft. The PDF recipient choices are separate.
+  const signatureClient = chosen.length === 1 && hiddenChosen.length === 0 ? chosen[0] : null
+  const prepareSignature = async () => {
+    if (!signatureClient || !saved || dirty || sending || preparingRef.current || previewMode) return
+    preparingRef.current = true
+    setPreparing(true)
+    setSendError('')
+    try {
+      const status = await esignStatusRequest()
+      if (!mounted.current) return
+      if (!status.configured) {
+        setSendError('E-signature is unavailable. Nothing was sent.')
+        return
+      }
+      const draft = await createAmendmentRequest(signatureClient, saved.id)
+      if (mounted.current) {
+        navigate(`/engagements/${draft.id}`, { state: { reviewSignatureFor: draft.id } })
+      }
+    } catch (err) {
+      if (mounted.current) setSendError(err instanceof ApiError ? err.message :
+        'Could not open signer review. Nothing was sent. Check Engagements for a draft before retrying.')
+    } finally {
+      preparingRef.current = false
+      if (mounted.current) setPreparing(false)
+    }
+  }
+
+  const failedIds = results.filter((result) => result.status === 'failed').map((result) => result.clientId)
+  const sendSelected = async (retry = false) => {
+    const ids = retry ? failedIds : chosen
+    if (ids.length === 0 || preparingRef.current || previewMode) return
     const replyAddress = state?.sender.replyTo || 'the reply address'
-    const count = chosen.length
-    const hiddenNames = hiddenChosen.map((id) => clients.find((client) => client.id === id)?.name ?? id)
+    const count = ids.length
+    const hidden = ids.filter((id) => !shownIds.has(id))
+    const hiddenCount = hidden.length ? ` (${hidden.length} hidden)` : ''
+    const hiddenNames = hidden.map((id) => clients.find((client) => client.id === id)?.name ?? id)
     const ok = window.confirm(
-      `Send "${letterName}" to ${count} client${count === 1 ? '' : 's'}${hiddenNote}? Each gets your email with the letter attached as a PDF. Replies go to ${replyAddress}.` +
+      `Email the PDF for "${letterName}" to ${count} client${count === 1 ? '' : 's'}${hiddenCount} now? This sends the PDF immediately without a signature request. Replies go to ${replyAddress}.` +
         (hiddenNames.length > 0 ? ` Also sending to (not in the list right now): ${hiddenNames.join(', ')}.` : '') +
         // Every client's final list (featreq-34627da1): her choice, or everyone on file.
-        ` Recipients - ${chosen.map((id) => `${nameOf(id, null)}: ${finalRecipients(id)}`).join('; ')}.`,
+        ` Recipients - ${ids.map((id) => `${nameOf(id, null)}: ${finalRecipients(id)}`).join('; ')}.`,
     )
     if (!ok) return
     // A fresh Send starts a fresh list; the retry buttons below merge into it instead.
-    setResults([])
-    await sendBatch(chosen, { resend: false })
+    if (!retry) setResults([])
+    await sendBatch(ids, { resend: false })
   }
 
   /** Who one client's letter goes to now: her picker choice, or everyone Send may use. */
@@ -629,14 +670,13 @@ export function LettersPage() {
   const nameOf = (id: string, fallback: string | null) =>
     clients.find((client) => client.id === id)?.name ?? fallback ?? 'This client'
 
-  const failedIds = results.filter((result) => result.status === 'failed').map((result) => result.clientId)
-
   const sendAnyway = async (id: string, why: 'sent' | 'unfinished' = 'sent') => {
+    if (preparingRef.current || previewMode) return
     const name = nameOf(id, null)
     const ok = window.confirm(
       why === 'unfinished'
-        ? `Send "${letterName}" to ${name} again? An earlier send to them never finished, so check that it did not go out first. It goes to ${finalRecipients(id)}.`
-        : `Send "${letterName}" to ${name} again? It was already sent today. It goes to ${finalRecipients(id)}.`,
+        ? `Email the PDF for "${letterName}" to ${name} again without a signature request? An earlier send to them never finished, so check that it did not go out first. It goes to ${finalRecipients(id)}.`
+        : `Email the PDF for "${letterName}" to ${name} again without a signature request? It was already sent today. It goes to ${finalRecipients(id)}.`,
     )
     if (!ok) return
     await sendBatch([id], { resend: true })
@@ -653,14 +693,14 @@ export function LettersPage() {
 
   if (!ownerMode) return null
 
-  const editorLocked = !saved
+  const editorLocked = !saved || preparing
   const blockedReason = dirty ? 'Save the letter to preview or send it.' : ''
   const previewClient = previewId ? clients.find((client) => client.id === previewId) : null
   const choosingRow = choosingFor ? (rows.find((row) => row.client.id === choosingFor && row.to.length > 0) ?? null) : null
   const fieldHint = (field: Field) => {
     if (field === 'subject') return ''
     return field === 'emailBody'
-      ? 'This is the email. The letter rides along as a PDF.'
+      ? 'For PDF email only. The letter is attached as a PDF.'
       : "Blank lines start a new paragraph. The firm letterhead, the date and the client's address are added above it."
   }
   const fieldWord = (field: Field) => (field === 'subject' ? 'subject' : field === 'emailBody' ? 'email' : 'letter')
@@ -690,15 +730,14 @@ export function LettersPage() {
       : ''
 
   return (
-    <section className="content-grid" id="letters">
+    <section className="content-grid" id="letters" aria-busy={preparing} inert={preparing}>
       <div className="panel letters-editor">
         <div className="section-heading">
           <div>
             <p className="section-kicker">Engagements</p>
             <h2>Letters</h2>
             <p className="section-subtitle">
-              Keep your letters here, each written once with placeholders, then send the one you choose to the clients
-              you choose.
+              Write a letter once, then prepare it for signature or email a PDF.
             </p>
           </div>
         </div>
@@ -905,10 +944,10 @@ export function LettersPage() {
       <div className="panel">
         <div className="section-heading">
           <div>
-            <h3>{letterName ? `Send "${letterName}" to` : 'Send to'}</h3>
+            <h3>{letterName ? `Choose clients for "${letterName}"` : 'Choose clients'}</h3>
             <p className="section-subtitle">
-              Each client gets your email with the letter attached as a PDF, filled in for them. Last sent is for this
-              letter.
+              Select one client for signature review or one or more for a PDF email. The email addresses below
+              apply to PDF delivery only. You choose the signer separately.
             </p>
           </div>
         </div>
@@ -1053,10 +1092,10 @@ export function LettersPage() {
                       <button
                         type="button"
                         className="ghost-action"
-                        disabled={sending || dirty}
+                        disabled={sending || dirty || previewMode}
                         onClick={() => void sendAnyway(row.client.id)}
                       >
-                        Send again
+                        Email PDF again
                       </button>
                     ) : null}
                   </td>
@@ -1084,17 +1123,37 @@ export function LettersPage() {
           </p>
         ) : null}
 
-        <div className="button-row">
-          <button
-            type="button"
-            className="primary-action"
-            disabled={sending || dirty || chosen.length === 0 || !saved}
-            onClick={() => void sendSelected()}
-          >
-            {`Send "${letterName}" to ${chosen.length} client${chosen.length === 1 ? '' : 's'}${hiddenNote}`}
-          </button>
-          {progress ? <span className="muted-text">{progress}</span> : null}
+        <div className="letter-delivery">
+          <div>
+            <button
+              type="button"
+              className="primary-action"
+              aria-describedby="signature-hint"
+              disabled={sending || preparing || dirty || !signatureClient || !saved || previewMode}
+              onClick={() => void prepareSignature()}
+            >
+              {preparing ? 'Preparing draft...' : 'Prepare for signature'}
+            </button>
+            <p className="muted-text" id="signature-hint">
+              {signatureClient
+                ? `Create a draft for ${nameOf(signatureClient, null)} and review the signer. Nothing is sent yet.`
+                : 'Select one visible client to review the signer before sending.'}
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              className="secondary-action"
+              aria-describedby="pdf-hint"
+              disabled={sending || preparing || dirty || chosen.length === 0 || !saved || previewMode}
+              onClick={() => void sendSelected()}
+            >
+              {`Email PDF only to ${chosen.length} client${chosen.length === 1 ? '' : 's'}${hiddenNote}`}
+            </button>
+            <p className="muted-text" id="pdf-hint">Sends the PDF after confirmation. No signature is requested.</p>
+          </div>
         </div>
+        {progress ? <span className="muted-text">{progress}</span> : null}
 
         {results.length > 0 ? (
           <div aria-label="Send results">
@@ -1126,10 +1185,10 @@ export function LettersPage() {
                       <button
                         type="button"
                         className="ghost-action"
-                        disabled={sending || dirty}
+                        disabled={sending || dirty || previewMode}
                         onClick={() => void sendAnyway(result.clientId)}
                       >
-                        Send again anyway
+                        Email PDF again anyway
                       </button>
                     </span>
                   ) : result.code === 'unfinished' ? (
@@ -1138,10 +1197,10 @@ export function LettersPage() {
                       <button
                         type="button"
                         className="ghost-action"
-                        disabled={sending || dirty}
+                        disabled={sending || dirty || previewMode}
                         onClick={() => void sendAnyway(result.clientId, 'unfinished')}
                       >
-                        Send again anyway
+                        Email PDF again anyway
                       </button>
                     </span>
                   ) : (
@@ -1157,10 +1216,10 @@ export function LettersPage() {
               <button
                 type="button"
                 className="secondary-action"
-                disabled={sending || dirty}
-                onClick={() => void sendBatch(failedIds, { resend: false })}
+                disabled={sending || dirty || previewMode}
+                onClick={() => void sendSelected(true)}
               >
-                {`Send again to the ${failedIds.length} that failed`}
+                {`Retry ${failedIds.length} failed PDF email${failedIds.length === 1 ? '' : 's'}`}
               </button>
             ) : null}
           </div>
