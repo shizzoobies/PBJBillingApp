@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-16. Letters is ready for local review only.** `featreq-28258f9e` is In Progress on `codex/pbj-letter-review`. Alex approved the two local choices. See [Letters signature review](plans/letters-signature-review-2026-12.md). Last release remains `f69680aa`. No deployment, production letter changes or voice refresh. QuickBooks stays local.
+**2026-12-16. Letters is live and Shipped.** `featreq-28258f9e` deployed at `c5bc823` with Alex’s approval. See [Letters signature review](plans/letters-signature-review-2026-12.md) and section 5. QuickBooks remains local. The separate ElevenLabs knowledge refresh is awaiting Alex’s approval.
 
 **2026-12-15. Both recap fixes are live and Shipped.** Invoice Recap was released first at `3a99edb`, then Client Recap at `f69680a`. Alex approved the production billing-history table and both ElevenLabs refreshes. Do not assume or set a first monthly period for the prior conversion. The owner must confirm it. QuickBooks remains separate and local. See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Use `node scripts/prod/tracker-list.mjs --all` to include raw sent requests displayed as New.
 
@@ -1914,6 +1914,12 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-16. Letters release and live verification
+
+Alex approved deploying Letters, verifying it live and marking it Shipped. The full local verify passed for `c5bc8234` (12,509 app tests and 55 Cloudflare checks). Production was quiet. GitHub [verify](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49886323497) and [cf-deploy](https://github.com/shizzoobies/PBJBillingApp/actions/runs/49886323546) succeeded. Health matched `c5bc823`, Postgres healthy and maintenance off. Historical Container logs returned 403 and the optional Wrangler tail was unavailable. Authenticated rollout history showed a ready and running instance, boot in 6,875 ms and zero exits. Live /letters and /engagements matched the tested and reviewed assets byte for byte. No QuickBooks controls. Signed-out access to the Letters, Engagements and e-signature status APIs was denied.
+
+Signed-in Chrome on /letters enabled both options for one client, disabled signature preparation for two and disabled both on Clear. No console errors. No production draft, email or signature request was created for testing. The final actions were tested locally with mocked delivery. Tracker `featreq-28258f9e` was marked Shipped at 19:46 UTC with both choices and the original PDF incident explained. Readback confirmed. The app manifest is live. Hold the ElevenLabs refresh pending separate approval.
 
 ### 2026-12-16. Separate signer review from PDF email in Letters (local)
 
