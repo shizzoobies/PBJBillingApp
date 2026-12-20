@@ -1,0 +1,33 @@
+.report-guidance {
+  margin: 8px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.report-guidance > summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.report-guidance > p {
+  margin: 8px 0 0;
+}
+
+@media print {
+  .report-guidance {
+    border: 0;
+    padding: 0;
+  }
+
+  .report-guidance > summary {
+    display: none;
+  }
+
+  .report-guidance::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+}

@@ -126,7 +126,7 @@ export function TimeApprovalsPage() {
         <div>
           <h1>Time Approvals</h1>
           <p className="productivity-subtitle">
-            Start with Weeks to review. Approve each person’s week on Payroll review, then mark the pay period paid once payroll is complete.
+            Choose a week to review and approve for payroll.
           </p>
         </div>
 

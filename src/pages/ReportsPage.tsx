@@ -1,3 +1,4 @@
+import '../components/report-guidance.css'
 import { ChevronLeft, ChevronRight, Download, Printer } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { isEmployeeReview } from '../../lib/employee-review-time.js'
@@ -849,10 +850,15 @@ function PayrollHoursReport({
 
       <p className="report-caption">
         {periodType === 'biweekly' ? 'Bi-weekly' : 'Weekly'} period: <strong>{rangeLabel}</strong>.
-        {periodType === 'biweekly'
-          ? ' Two Sun–Sat weeks. Set the start to a day in your pay-period’s first week to line it up with payroll; ‹ › move by a full period.'
-          : ' Sun–Sat week; ‹ › move by a week.'}
       </p>
+      <details className="report-guidance">
+        <summary>How to choose a pay period</summary>
+        <p className="report-caption">
+          {periodType === 'biweekly'
+            ? 'Two Sun–Sat weeks. Set the start to a day in your pay-period’s first week to line it up with payroll; ‹ › move by a full period.'
+            : 'Sun–Sat week; ‹ › move by a week.'}
+        </p>
+      </details>
 
       <div className="table-wrap">
         <table>
@@ -926,7 +932,11 @@ function PayrollHoursReport({
         </table>
       </div>
 
-      <p className="report-caption muted-text">{COST_BASIS_NOTE}</p>
+      <p className="report-caption muted-text">In this summary, a dash means no rate on file. $0.00 is a zero amount.</p>
+      <details className="report-guidance">
+        <summary>How summary cost is calculated</summary>
+        <p className="report-caption muted-text">{COST_BASIS_NOTE}</p>
+      </details>
 
       <div className="section-heading payroll-detail-heading">
         <div>
@@ -949,9 +959,13 @@ function PayrollHoursReport({
         </label>
       </div>
 
-      <p className="report-caption muted-text">{CLOCK_TIMES_NOTE}</p>
-      <p className="report-caption muted-text">{CLOCK_PARTS_NOTE}</p>
-      <p className="report-caption muted-text">{CLOCK_EDIT_NOTE}</p>
+      <details className="report-guidance">
+        <summary>How hours, clock times and row costs work</summary>
+        <p className="report-caption muted-text">{CLOCK_TIMES_NOTE}</p>
+        <p className="report-caption muted-text">{CLOCK_PARTS_NOTE}</p>
+        <p className="report-caption muted-text">{CLOCK_EDIT_NOTE}</p>
+        <p className="report-caption muted-text">{COST_ROW_ROUNDING_NOTE}</p>
+      </details>
 
       <div className="table-wrap">
         <table>
@@ -1078,8 +1092,6 @@ function PayrollHoursReport({
           </tfoot>
         </table>
       </div>
-
-      <p className="report-caption muted-text">{COST_ROW_ROUNDING_NOTE}</p>
     </section>
   )
 }

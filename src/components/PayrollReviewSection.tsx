@@ -1,3 +1,4 @@
+import './report-guidance.css'
 import { ChevronLeft, ChevronRight, Printer } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../../lib/firm-time.js'
@@ -992,7 +993,7 @@ export function PayrollReviewSection({
         </button>
       </div>
 
-      <p className="payroll-review-purpose no-print">{live ? REVIEW_ACTIONS_TEXT : REVIEW_ONLY_TEXT}</p>
+      {!live ? <p className="payroll-review-purpose no-print">{REVIEW_ONLY_TEXT}</p> : null}
       {initialEntry && person === initialPerson && weekStart === initialWeek && !linkedEntryId ? (
         <p className="report-caption no-print">This entry is no longer in the person’s week shown here.</p>
       ) : null}
@@ -1149,20 +1150,24 @@ export function PayrollReviewSection({
         ))}
       </ul>
 
-      <p className="report-caption muted-text">
-        Needs a look: {FLAG_LABELS.manual}, {FLAG_LABELS.overlap}, {FLAG_LABELS.possible_duplicate},{' '}
-        {FLAG_LABELS.typed_hours}, {FLAG_LABELS.block_parts}, {FLAG_LABELS.sent_back}, {FLAG_LABELS.long_entry} (more
-        than {LONG_ENTRY_HOURS} hours on one entry) and {FLAG_LABELS.long_day} (more than {LONG_DAY_HOURS} hours in one
-        day); these are counted and kept by Show only flagged. Notes, not counted: {FLAG_LABELS.clock_edited} and{' '}
-        {FLAG_LABELS.not_approved}. Each one says why in a line under it; none of them changes anything.
-      </p>
-      {live ? (
-        <>
-          <p className="report-caption muted-text">{OK_KEY_TEXT}</p>
-          <p className="report-caption muted-text">{OK_COVERS_TEXT}</p>
-          <p className="report-caption muted-text">{CHANGED_KEY_TEXT}</p>
-        </>
-      ) : null}
+      <details className="report-guidance">
+        <summary>Review guidance and flag definitions</summary>
+        {live ? <p className="report-caption no-print">{REVIEW_ACTIONS_TEXT}</p> : null}
+        <p className="report-caption muted-text">
+          Needs a look: {FLAG_LABELS.manual}, {FLAG_LABELS.overlap}, {FLAG_LABELS.possible_duplicate},{' '}
+          {FLAG_LABELS.typed_hours}, {FLAG_LABELS.block_parts}, {FLAG_LABELS.sent_back}, {FLAG_LABELS.long_entry} (more
+          than {LONG_ENTRY_HOURS} hours on one entry) and {FLAG_LABELS.long_day} (more than {LONG_DAY_HOURS} hours in one
+          day); these are counted and kept by Show only flagged. Notes, not counted: {FLAG_LABELS.clock_edited} and{' '}
+          {FLAG_LABELS.not_approved}. Each one says why in a line under it; none of them changes anything.
+        </p>
+        {live ? (
+          <>
+            <p className="report-caption muted-text">{OK_KEY_TEXT}</p>
+            <p className="report-caption muted-text">{OK_COVERS_TEXT}</p>
+            <p className="report-caption muted-text">{CHANGED_KEY_TEXT}</p>
+          </>
+        ) : null}
+      </details>
 
       {person === EVERYONE && shownEntries.length === 0 && !weeks.some((week) => (removedFor(week.employee.id)?.denials.length ?? 0) > 0) ? (
         <p className="muted-text payroll-review-empty">No time logged this week.</p>

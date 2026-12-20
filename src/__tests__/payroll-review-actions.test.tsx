@@ -185,6 +185,11 @@ describe('the words at the top', () => {
     expect(within(section).getByText(OK_COVERS_TEXT)).toBeInTheDocument()
     expect(within(section).getByText(TOTALS_COUNT_TEXT)).toBeInTheDocument()
     expect(TOTALS_COUNT_TEXT).toContain('Entries you removed are not counted.')
+    const guidance = within(section).getByText("Review guidance and flag definitions").closest("details")!
+    expect(guidance.open).toBe(false)
+    expect(guidance).toContainElement(within(section).getByText(OK_KEY_TEXT))
+    expect(guidance).not.toContainElement(within(section).getByLabelText("Week totals"))
+    expect(guidance).not.toContainElement(within(section).getByText(/A dash means there is no rate/))
   })
 })
 

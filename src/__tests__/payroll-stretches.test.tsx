@@ -799,6 +799,10 @@ describe('Time by day and job: one row per stretch', () => {
     const { section, detail } = await renderDetail()
     // The rounding leads, in plain words.
     const rounding = within(section).getByText(/^Each row is one stretch of work \(/)
+    const guidance = rounding.closest('details')!
+    expect(guidance.open).toBe(false)
+    expect(guidance.querySelector('summary')).toHaveTextContent('How hours, clock times and row costs work')
+    expect(guidance).not.toContainElement(detail)
     expect(rounding).toHaveTextContent(
       "Each row is one stretch of work (an entry logged without clock times is a single row). When an entry has several stretches, their hours are rounded so they add up exactly to the entry's total, so a 50-minute stretch can show 0.84h instead of 0.83h and a very short stretch can show 0.00h. Rounding never moves a total. The Stretch column marks the rows of one entry \"1 of 3\", \"2 of 3\" and so on.",
     )
