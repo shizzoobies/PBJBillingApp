@@ -56,6 +56,7 @@ export function CollapsibleSection({
   kicker,
   title,
   headerAction,
+  headerNote,
   lockable = false,
   defaultCollapsed = false,
   defaultLocked = false,
@@ -69,6 +70,7 @@ export function CollapsibleSection({
   kicker?: string
   title: string
   headerAction?: ReactNode
+  headerNote?: ReactNode
   lockable?: boolean
   defaultCollapsed?: boolean
   defaultLocked?: boolean
@@ -168,6 +170,7 @@ export function CollapsibleSection({
           ) : null}
         </div>
       </div>
+      {headerNote}
       {collapsed ? null : (
         <div
           className={`client-section-body${lockable && locked ? ' locked' : ''}${

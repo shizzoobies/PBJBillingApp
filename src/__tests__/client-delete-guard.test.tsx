@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ClientDetailPage } from '../pages/ClientDetailPage'
@@ -117,9 +117,17 @@ describe('Delete client on the client page', () => {
     expect(screen.queryByText(/Mark it inactive instead/)).not.toBeInTheDocument()
   })
 
-  it('keeps the full sentence for an active client (the sentence points at the button beside it)', async () => {
+  it('keeps the lifecycle explanation below the action row even when the profile is locked or collapsed', async () => {
     renderPage({}, [entry])
-    expect(await screen.findByText(TIME_SENTENCE)).toBeInTheDocument()
+    const note = await screen.findByText(TIME_SENTENCE)
+    const profile = note.closest('section')!
+    expect(profile.id).toBe('client-section-profile')
+    expect(note.previousElementSibling).toHaveClass('client-section-heading')
+    expect(note.closest('[inert]')).toBeNull()
+    fireEvent.click(within(profile).getByRole('button', { name: 'Lock' }))
+    expect(note.closest('[inert]')).toBeNull()
+    fireEvent.click(within(profile).getByRole('button', { name: 'Collapse Client name' }))
+    expect(note).toBeInTheDocument()
   })
 
   it('keeps the button for a client with nothing logged, with a confirm that is true', async () => {

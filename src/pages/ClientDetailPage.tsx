@@ -33,6 +33,7 @@ import { ChipMultiSelect } from '../components/ChipMultiSelect'
 import { ClientTimeModal } from '../components/ClientTimeModal'
 import { RecurringReimbursementsCard } from '../components/RecurringReimbursementsCard'
 import { ReimbursementsCard } from '../components/ReimbursementsCard'
+import './ClientProfileLayout.css'
 import { projectUpcomingChecklists } from '../lib/projectRecurring'
 import { cloneChecklistTemplate, planCadenceFor } from '../lib/cloneChecklistTemplate'
 import {
@@ -487,6 +488,11 @@ function ClientRecord({ clientId }: { clientId?: string }) {
           kicker="Client profile"
           title="Client name"
           lockable
+          headerNote={deleteVerdict && !deleteVerdict.deletable ? (
+            <p className="muted-text client-profile-lifecycle-note">
+              {retired ? deleteVerdict.retiredReason : deleteVerdict.reason}
+            </p>
+          ) : null}
           headerAction={
             <div className="button-row">
               {/* Sits beside Delete on purpose: this is the answer for the
@@ -519,11 +525,6 @@ function ClientRecord({ clientId }: { clientId?: string }) {
                   <Trash2 size={14} />
                   Delete client
                 </button>
-              ) : null}
-              {deleteVerdict && !deleteVerdict.deletable ? (
-                <p className="muted-text">
-                  {retired ? deleteVerdict.retiredReason : deleteVerdict.reason}
-                </p>
               ) : null}
             </div>
           }

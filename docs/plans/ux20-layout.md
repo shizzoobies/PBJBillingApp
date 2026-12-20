@@ -11,3 +11,7 @@ Convert the header timer to a native modal dialog, focus the client picker immed
 ## 06. Phone controls
 
 Constrain reimbursement fields to their card and stack them as their available width decreases. Let contact inputs and action rows wrap, contain the team table on My Week in a named keyboard-accessible scrolling area, and fit the individual work rows, Delayed search and Board columns to the screen. Exercise the owner and staff views on phone, tablet and desktop, including long client names and expanded rows.
+
+## 07. Client overview actions
+
+Move the existing lifecycle explanation below the profile heading and keep it present when the profile is collapsed or locked. On compact screens, place lifecycle and lock actions on their own wrapping row, and give the client-name input the available width. Exercise records with and without logged time at each breakpoint.
