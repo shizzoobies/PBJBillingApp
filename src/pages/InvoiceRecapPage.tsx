@@ -78,31 +78,40 @@ function startingMonth(): string {
 
 export function InvoiceRecapPage({ ownerEstimate = false }: { ownerEstimate?: boolean }) {
   const [period, setPeriod] = useState(startingMonth)
-  const [rows, setRows] = useState<InvoiceRecapRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<
+    | { period: string; status: 'loading' }
+    | { period: string; status: 'error'; message: string }
+    | { period: string; status: 'ready'; rows: InvoiceRecapRow[] }
+  >({ period, status: 'loading' })
 
   useEffect(() => {
     let cancelled = false
     const load = async () => {
-      setLoading(true)
-      setError(null)
+      setState({ period, status: 'loading' })
       try {
         const result = await invoiceRecapRequest(period)
-        if (!cancelled) setRows(result.rows)
+        if (result.period !== period) throw new Error('The server returned a different month.')
+        if (!cancelled) setState({ period, status: 'ready', rows: result.rows })
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load the recap.')
+          setState({
+            period,
+            status: 'error',
+            message: err instanceof Error && err.message ? err.message : 'Could not load the recap.',
+          })
         }
-      } finally {
-        if (!cancelled) setLoading(false)
       }
     }
     void load()
     return () => {
       cancelled = true
     }
-  }, [period])
+  }, [period, attempt])
+
+  const loading = state.period !== period || state.status === 'loading'
+  const error = !loading && state.status === 'error' ? state.message : null
+  const rows = !loading && state.status === 'ready' ? state.rows : []
 
   return (
     <section className="panel" id="invoice-recap">
@@ -120,8 +129,8 @@ export function InvoiceRecapPage({ ownerEstimate = false }: { ownerEstimate?: bo
           >
             <ChevronLeft size={16} />
           </button>
-          <label>
-            <span className="visually-hidden">Month</span>
+          <label className="field">
+            <span>Report month</span>
             <input
               type="month"
               className="input"
@@ -142,7 +151,7 @@ export function InvoiceRecapPage({ ownerEstimate = false }: { ownerEstimate?: bo
 
       {/* The owner's estimate (featreq-a5e14899). The route decides who gets it
           (owner, outside preview); staff and preview never request it. */}
-      {ownerEstimate ? <InvoiceEstimateRibbon period={period} /> : null}
+      {ownerEstimate ? <InvoiceEstimateRibbon key={period} period={period} /> : null}
 
       <p className="invoice-recap-hint">
         <strong>{recapDatesSentence(period)}</strong>{' '}
@@ -152,11 +161,23 @@ export function InvoiceRecapPage({ ownerEstimate = false }: { ownerEstimate?: bo
       </p>
 
       {error ? (
-        <p className="invoice-run-error" role="alert">
-          {error}
-        </p>
+        <div className="invoice-run-error">
+          <p role="alert">Could not load invoices for {getBillingPeriodLabel(period)}. {error}</p>
+          <button
+            type="button"
+            className="logout-button"
+            onClick={() => {
+              setState({ period, status: 'loading' })
+              setAttempt((current) => current + 1)
+            }}
+          >
+            Retry
+          </button>
+        </div>
       ) : null}
-      {loading ? <p className="invoice-run-empty">Loading…</p> : null}
+      {loading ? (
+        <p className="invoice-run-empty" role="status">Loading invoices for {getBillingPeriodLabel(period)}...</p>
+      ) : null}
       {!loading && !error && rows.length === 0 ? (
         <p className="invoice-run-empty">
           No sent invoices for {getBillingPeriodLabel(period)} among your clients.

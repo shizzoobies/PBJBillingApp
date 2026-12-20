@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InvoiceRecapPage } from '../pages/InvoiceRecapPage'
 
@@ -97,6 +97,7 @@ describe('InvoiceRecapPage: the month it opens on (featreq-464659c9)', () => {
 })
 
 describe('InvoiceRecapPage', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/invoice-recap?period=2026-08'))
   it('shows the total, the accounting remainder, and every reimbursed line separately', async () => {
     mockRecap.mockResolvedValue({ period: '2026-08', rows: [row()] })
     render(<InvoiceRecapPage />)
@@ -130,6 +131,7 @@ describe('InvoiceRecapPage', () => {
   })
 
   it('shows an anchor invoice\'s prepayments on their own line, apart from the fees (M-9)', async () => {
+    window.history.replaceState({}, '', '/invoice-recap?period=2026-10')
     mockRecap.mockResolvedValue({
       period: '2026-10',
       rows: [
@@ -157,6 +159,7 @@ describe('InvoiceRecapPage', () => {
   })
 
   it('shows a Credit applied figure (negative) apart from the fees (N-4)', async () => {
+    window.history.replaceState({}, '', '/invoice-recap?period=2026-10')
     mockRecap.mockResolvedValue({
       period: '2026-10',
       rows: [
@@ -226,7 +229,7 @@ describe('InvoiceRecapPage', () => {
   it('says October invoices are dated Oct 31 and expected by Nov 30 (the following month)', async () => {
     mockRecap.mockResolvedValue({ period: '2026-10', rows: [] })
     render(<InvoiceRecapPage />)
-    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2026-10' } })
+    fireEvent.change(screen.getByLabelText('Report month'), { target: { value: '2026-10' } })
     await waitFor(() => expect(mockRecap).toHaveBeenLastCalledWith('2026-10'))
     expect(
       screen.getByText(
@@ -238,7 +241,7 @@ describe('InvoiceRecapPage', () => {
   it('names no single date for a month before September 2026 (dated the day each was sent)', async () => {
     mockRecap.mockResolvedValue({ period: '2026-08', rows: [] })
     render(<InvoiceRecapPage />)
-    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2026-08' } })
+    fireEvent.change(screen.getByLabelText('Report month'), { target: { value: '2026-08' } })
     await waitFor(() => expect(mockRecap).toHaveBeenLastCalledWith('2026-08'))
     expect(
       screen.getByText('Invoices sent for August 2026, estimated to be paid within 30 days.'),
@@ -249,7 +252,7 @@ describe('InvoiceRecapPage', () => {
   it('drops "(the following month)" when the expected day is not in it (January)', async () => {
     mockRecap.mockResolvedValue({ period: '2027-01', rows: [] })
     render(<InvoiceRecapPage />)
-    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2027-01' } })
+    fireEvent.change(screen.getByLabelText('Report month'), { target: { value: '2027-01' } })
     await waitFor(() => expect(mockRecap).toHaveBeenLastCalledWith('2027-01'))
     expect(
       screen.getByText('Invoices dated January 31, 2027, estimated to be paid by March 2, 2027.'),
@@ -269,5 +272,54 @@ describe('InvoiceRecapPage', () => {
     const index = year * 12 + (month - 1) - 1
     const previous = `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`
     expect(mockRecap).toHaveBeenLastCalledWith(previous)
+  })
+})
+
+describe('InvoiceRecapPage: period changes and retry', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/invoice-recap?period=2026-12'))
+
+  it('hides previous month cards immediately, then offers a retry for the failed month', async () => {
+    let rejectNovember!: (error: Error) => void
+    mockRecap
+      .mockResolvedValueOnce({ period: '2026-12', rows: [row({ clientName: 'December only' })] })
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectNovember = reject }))
+      .mockResolvedValueOnce({ period: '2026-11', rows: [row({ clientName: 'November only' })] })
+    render(<InvoiceRecapPage />)
+    await screen.findByText('December only')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(screen.queryByText('December only')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Loading invoices for November 2026')
+    await act(async () => rejectNovember(new Error('Temporary failure')))
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load invoices for November 2026')
+    expect(screen.queryByText('December only')).toBeNull()
+    expect(screen.queryByText(/No sent invoices/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('November only')).toBeInTheDocument()
+    expect(mockRecap).toHaveBeenLastCalledWith('2026-11')
+  })
+
+  it('ignores an older request that finishes after two rapid month changes', async () => {
+    let finishNovember!: (value: Awaited<ReturnType<typeof invoiceRecapRequest>>) => void
+    mockRecap
+      .mockResolvedValueOnce({ period: '2026-12', rows: [row({ clientName: 'December only' })] })
+      .mockImplementationOnce(() => new Promise((resolve) => { finishNovember = resolve }))
+      .mockResolvedValueOnce({ period: '2026-10', rows: [row({ clientName: 'October only' })] })
+    render(<InvoiceRecapPage />)
+    await screen.findByText('December only')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    await screen.findByText('October only')
+    await act(async () => finishNovember({ period: '2026-11', rows: [row({ clientName: 'November only' })] }))
+    expect(screen.getByText('October only')).toBeInTheDocument()
+    expect(screen.queryByText('November only')).toBeNull()
+  })
+
+  it('rejects a response for a different month', async () => {
+    mockRecap.mockResolvedValue({ period: '2026-11', rows: [row({ clientName: 'Wrong month' })] })
+    render(<InvoiceRecapPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server returned a different month.')
+    expect(screen.queryByText('Wrong month')).toBeNull()
   })
 })

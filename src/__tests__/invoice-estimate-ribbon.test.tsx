@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { InvoiceRecapPage } from '../pages/InvoiceRecapPage'
 import type { InvoiceEstimate } from '../lib/api'
@@ -58,7 +58,7 @@ const estimate: InvoiceEstimate = {
 
 beforeEach(() => {
   mockRecap.mockReset()
-  mockRecap.mockResolvedValue({ period: '2026-10', rows: [] })
+  mockRecap.mockImplementation(async (period) => ({ period, rows: [] }))
   mockEstimate.mockReset()
 })
 
@@ -146,6 +146,15 @@ describe('the owner estimate ribbon', () => {
     expect(rowFor('Fig')).toHaveTextContent('Projected · no hours yet, incl. October 2026 pushed work')
     expect(rowFor('Fig')).toHaveTextContent('$26.25')
     expect(screen.getByText('3 clients: 0 sent, 2 projected, 1 too early')).toBeInTheDocument()
+  })
+
+  it('hides the previous estimate immediately when selecting another month', async () => {
+    mockEstimate.mockResolvedValueOnce(estimate).mockReturnValueOnce(new Promise(() => {}))
+    render(<InvoiceRecapPage ownerEstimate />)
+    await screen.findByText('$2,750.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(screen.queryByText('$2,750.00')).toBeNull()
+    expect(screen.getByText(/Loading the estimate/)).toBeInTheDocument()
   })
 
   it('asks for the estimate of the month the page is on', async () => {
