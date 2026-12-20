@@ -21,6 +21,8 @@ Sidebar pages: those grouped in the next paragraph (Engagements, Letters and Upd
 
 **Staff keep a flat sidebar** of ten links (Dashboard, Time, Timesheet, Checklists, Board, Delayed, My Week, Clients, Gantt, Invoice Recap); no route changed.
 
+On a phone or tablet, Open navigation moves keyboard focus into the sidebar. Escape or Close navigation closes it and returns focus to Open navigation. Skip to main workspace is available at all widths as the first keyboard link.
+
 - New-version prompt: a tab left open across a deploy shows a small "A new version of the app is ready - Refresh" toast (bottom-right) within minutes, or at once when you return to it. If a fix "isn't showing", refresh first - an old tab runs the old app.
 - Out-of-date tab protection: a tab open while someone else changed something can't save its copy of the workspace over newer data; it shows "This tab is out of date" with a Reload button, the only way forward (unsaved typing must be re-entered). Rare (tabs sync): mostly after a tab sat idle or lost its connection. Owners only (staff never save the whole workspace).
 - Most list/board pages have an instant search box filtering by name and key fields, with a live result count, matched-text highlight and a clear button. Coverage: Clients (name/contact/email/billing type), Contacts (name/title/email/phone/company emails/linked client), Plans (name/notes), Team (name/email/role), Checklists & Gantt (task title/client - composes with the assignee/client/status filters), Delayed (task title/client/waiting note), and the Board (client/task title - composes with the Report period). Reports and Productivity remain aggregate views with their own filters.

@@ -5,9 +5,10 @@ import {
   Clock3,
   ListChecks,
   Menu,
+  X,
   ShieldCheck,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { canLeaveScope, useScopePending } from '../lib/scopeNavigation'
 import { useAppContext } from '../AppContext'
@@ -26,6 +27,7 @@ import { SummaryItem } from './SummaryItem'
 import { TopbarTimer } from './TopbarTimer'
 import { navItems, navSections, type NavItem } from './navItems'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import './AppLayoutNavigation.css'
 
 // Who the user should contact when the app can't save. Surfaced in the big
 // red "not connected" alarm so Brittany knows exactly who to reach out to
@@ -80,10 +82,40 @@ export function AppLayout() {
   const displayedSyncMessage = inSyncGrace ? 'Saving…'
     : scopePending && dataSyncState === 'synced' ? 'Unsaved scope edits' : syncMessage
 
-  // Mobile nav drawer. Closed via the backdrop, the Escape-free X-less
-  // pattern of tapping any nav link, or toggling the hamburger again.
-  // Desktop ignores all of this — the sidebar is permanently visible.
+  // Match the same breakpoint as the slide-in drawer in App.css.
+  const [compactNav, setCompactNav] = useState(() => window.matchMedia('(max-width: 1100px)').matches)
   const [navOpen, setNavOpen] = useState(false)
+  const sidebar = useRef<HTMLElement>(null)
+  const navToggle = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1100px)')
+    function resize() {
+      const focusInSidebar = sidebar.current?.contains(document.activeElement)
+      const focusOnClose = document.activeElement === sidebar.current?.querySelector('.nav-close')
+      setCompactNav(media.matches)
+      setNavOpen(false)
+      if (media.matches && focusInSidebar) {
+        window.requestAnimationFrame(() => navToggle.current?.focus())
+      } else if (!media.matches && focusOnClose) {
+        sidebar.current?.querySelector('a')?.focus()
+      }
+    }
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (navOpen) {
+      const target = sidebar.current?.querySelector<HTMLAnchorElement>('.nav-item.active')
+        ?? sidebar.current?.querySelector<HTMLAnchorElement>('.nav-item')
+      target?.focus()
+    } else if (wasOpen.current && compactNav) {
+      navToggle.current?.focus()
+    }
+    wasOpen.current = navOpen
+  }, [navOpen, compactNav])
 
   const location = useLocation()
   const showSummaryStrip = !ownerMode && location.pathname.startsWith('/time')
@@ -129,15 +161,56 @@ export function AppLayout() {
 
   return (
     <div className="app-shell">
+      <a className="workspace-skip-link" href="#main-workspace" hidden={navOpen}
+        onClick={event => {
+          // Deep links can identify an open review. Moving focus must not replace that address.
+          const main = document.getElementById('main-workspace')
+          if (!main) return
+          event.preventDefault()
+          main.focus({ preventScroll: true })
+          main.scrollIntoView?.({ block: 'start' })
+        }}>Skip to main workspace</a>
       {navOpen ? (
         <button
           type="button"
           className="nav-backdrop"
-          aria-label="Close navigation"
+          aria-hidden="true"
+          tabIndex={-1}
           onClick={() => setNavOpen(false)}
         />
       ) : null}
-      <aside className={navOpen ? 'sidebar open' : 'sidebar'} aria-label="Primary navigation">
+      <aside
+        ref={sidebar}
+        id="primary-navigation"
+        className={navOpen ? 'sidebar open' : 'sidebar'}
+        aria-label="Primary navigation"
+        inert={compactNav && !navOpen}
+        onKeyDown={(event) => {
+          if (!navOpen) return
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            setNavOpen(false)
+          }
+          if (event.key === 'Tab') {
+            const controls = sidebar.current?.querySelectorAll<HTMLElement>('.nav-close, .nav-item')
+            if (!controls?.length) return
+            const first = controls[0]
+            const last = controls[controls.length - 1]
+            if (event.shiftKey && event.target === first) {
+              event.preventDefault()
+              last.focus()
+            } else if (!event.shiftKey && event.target === last) {
+              event.preventDefault()
+              first.focus()
+            }
+          }
+        }}
+      >
+        {compactNav && navOpen ? (
+          <button type="button" className="nav-close" onClick={() => setNavOpen(false)}>
+            <X size={18} aria-hidden="true" /> Close navigation
+          </button>
+        ) : null}
         {isSafeImageSrc(firmLogoUrl) ? (
           // Logo-only header: the firm's name is assumed to be baked
           // into the image, so we drop the text lockup entirely. The
@@ -186,7 +259,7 @@ export function AppLayout() {
         </div>
       </aside>
 
-      <main className="workspace">
+      <main className="workspace" id="main-workspace" tabIndex={-1} inert={navOpen}>
         {syncAlarmVisible ? (
           <div className="sync-alarm-bar" role="alert" aria-live="assertive">
             <AlertTriangle size={30} className="sync-alarm-icon" aria-hidden="true" />
@@ -220,7 +293,9 @@ export function AppLayout() {
           <button
             type="button"
             className="nav-toggle"
+            ref={navToggle}
             aria-label="Open navigation"
+            aria-controls="primary-navigation"
             aria-expanded={navOpen}
             onClick={() => setNavOpen((current) => !current)}
           >

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import App from '../App'
 import { installFetchMock, OWNER_SESSION } from './helpers'
 
@@ -69,5 +69,33 @@ describe('App boot', () => {
     expect(
       screen.queryByRole('heading', { name: /staff sign-in/i }),
     ).not.toBeInTheDocument()
+  })
+
+  it('closes compact navigation with Escape and returns focus to its trigger', async () => {
+    const matchMedia = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => {
+      const media = matchMedia(query)
+      if (query === '(max-width: 1100px)') Object.defineProperty(media, 'matches', { value: true })
+      return media
+    })
+    installFetchMock({ sessionUser: OWNER_SESSION })
+    render(<App />)
+    const trigger = await screen.findByRole('button', { name: 'Open navigation' })
+    const sidebar = document.getElementById('primary-navigation')!
+    expect(sidebar).toHaveAttribute('inert')
+    const skip = screen.getByRole('link', { name: 'Skip to main workspace' })
+    expect(skip).toHaveAttribute('href', '#main-workspace')
+    const address = window.location.href
+    expect(fireEvent.click(skip)).toBe(false)
+    expect(document.getElementById('main-workspace')).toHaveFocus()
+    expect(window.location.href).toBe(address)
+    fireEvent.click(trigger)
+    expect(sidebar).not.toHaveAttribute('inert')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(sidebar.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(sidebar).toHaveAttribute('inert')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
   })
 })

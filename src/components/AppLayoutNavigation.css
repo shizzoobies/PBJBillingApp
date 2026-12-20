@@ -1,0 +1,55 @@
+/* Skip the primary navigation without a permanent addition to the layout. */
+.workspace-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 45;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 2px solid var(--plum);
+  border-radius: 8px;
+  color: var(--plum);
+  transform: translateY(calc(-100% - 8px));
+}
+
+.workspace-skip-link:focus {
+  transform: none;
+}
+
+.sidebar .nav-close {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  min-height: 40px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: transparent;
+  color: inherit;
+}
+
+.sidebar :is(.nav-item, .nav-close):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .sidebar:not(.open) {
+    visibility: hidden;
+  }
+
+  .app-shell:has(.sidebar.open) .nav-backdrop {
+    z-index: 1295;
+  }
+
+  .app-shell .sidebar.open {
+    z-index: 1296;
+  }
+}
+
+@media print {
+  .workspace-skip-link {
+    display: none;
+  }
+}
