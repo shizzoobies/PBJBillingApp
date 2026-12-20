@@ -1,0 +1,19 @@
+dialog.start-timer-modal {
+  width: min(540px, calc(100% - 48px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  color: var(--ink);
+}
+
+dialog.start-timer-modal::backdrop {
+  background: rgba(32, 24, 35, 0.52);
+}
+
+/* Quick Feedback is portaled into the native dialog while it is open. */
+dialog.start-timer-modal .qf-camera.floating {
+  position: sticky;
+  bottom: 8px;
+  margin: 0 8px 8px auto;
+  display: flex;
+}

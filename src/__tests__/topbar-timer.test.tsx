@@ -125,6 +125,19 @@ describe('the topbar time-tracking control', () => {
     expect(screen.getByRole('dialog', { name: /start a timer/i })).toBeInTheDocument()
   })
 
+  it('focuses the client field and restores focus when the dialog is dismissed', () => {
+    renderControl()
+    const trigger = startControl()
+    trigger.focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: /start a timer/i })
+    expect(dialog).toHaveAttribute('open')
+    expect(within(dialog).getByLabelText('Client')).toHaveFocus()
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
+
   /*
    * The invariant that arrived with consolidated billing. `timeTrackingClients`
    * is already master-free, so what this really pins is that the modal picks

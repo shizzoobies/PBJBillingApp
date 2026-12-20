@@ -1,11 +1,12 @@
 import { TimerReset } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { canLeaveScope } from '../lib/scopeNavigation'
 import { useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { buildTimeTaskOptions, resolveTimeTaskChoice } from '../lib/timeTaskOptions'
 import type { Checklist, ChecklistTemplate, Client, TimerState } from '../lib/types'
 import { clientName, currentBillingPeriod, eligibleChecklistsFor } from '../lib/utils'
+import './TopbarTimerDialog.css'
 
 /**
  * The time-tracking control that lives in the TOPBAR, on every screen.
@@ -43,6 +44,15 @@ export function TopbarTimer() {
   } = useAppContext()
   const navigate = useNavigate()
   const [modalOpen, setModalOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+
+  useLayoutEffect(() => {
+    if (restoreFocus.current) {
+      trigger.current?.focus({ preventScroll: true })
+      restoreFocus.current = false
+    }
+  }, [modalOpen, timer])
 
   // The same two gates the Time page's timer panel applies (`inputsDisabled`
   // there): a locked timesheet for the current month, and preview mode — where
@@ -70,6 +80,7 @@ export function TopbarTimer() {
           : 'No client yet'
     return (
       <button
+        ref={trigger}
         type="button"
         className="topbar-timer running"
         onClick={() => { if (canLeaveScope('/time')) navigate('/time') }}
@@ -86,8 +97,10 @@ export function TopbarTimer() {
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         className="topbar-timer"
+        aria-haspopup="dialog"
         disabled={startDisabled}
         onClick={() => setModalOpen(true)}
         title={
@@ -106,7 +119,10 @@ export function TopbarTimer() {
           checklists={data.checklists}
           clients={timeTrackingClients}
           employeeId={activeEmployeeId}
-          onClose={() => setModalOpen(false)}
+          onClose={() => {
+            restoreFocus.current = true
+            setModalOpen(false)
+          }}
           onStart={startTimer}
           templates={data.checklistTemplates}
         />
@@ -159,6 +175,8 @@ function StartTimerModal({
   const [isAdministrative, setIsAdministrative] = useState(false)
   const [task, setTask] = useState('')
   const [description, setDescription] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const clientPicker = useRef<HTMLSelectElement>(null)
 
   const clientTasks = useMemo(
     () => (clientId ? eligibleChecklistsFor(checklists, clientId) : []),
@@ -172,13 +190,31 @@ function StartTimerModal({
   const ownCount = taskOptions.filter((option) => option.checklistId).length
   const standardCount = taskOptions.length - ownCount
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    clientPicker.current?.focus({ preventScroll: true })
+    // Use a native listener so Tab from Quick Feedback's portaled camera is
+    // handled by the containing dialog too.
+    function containTab(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return
+      const controls = element.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')
+      const first = controls[0]
+      const last = controls[controls.length - 1]
+      if (event.shiftKey && event.target === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && event.target === last) {
+        event.preventDefault()
+        first?.focus()
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+    element.addEventListener('keydown', containTab)
+    return () => {
+      element.removeEventListener('keydown', containTab)
+      element.close()
+    }
+  }, [])
 
   const canStart = isAdministrative || Boolean(clientId)
 
@@ -202,19 +238,21 @@ function StartTimerModal({
   }
 
   return (
-    <div
-      className="modal-overlay"
-      role="presentation"
+    <dialog
+      ref={dialog}
+      className="modal-panel start-timer-modal"
+      aria-label="Start a timer"
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (event.target !== event.currentTarget) return
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left || event.clientX > bounds.right ||
+            event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
       }}
     >
-      <div
-        className="modal-panel start-timer-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Start a timer"
-      >
         <div className="modal-body">
           <h2 className="modal-title">Start a timer</h2>
           <p className="modal-intro">
@@ -236,6 +274,7 @@ function StartTimerModal({
               <label className="field full-span">
                 <span>Client</span>
                 <select
+                  ref={clientPicker}
                   className="input"
                   onChange={(event) => {
                     setClientId(event.target.value)
@@ -323,7 +362,6 @@ function StartTimerModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </dialog>
   )
 }
