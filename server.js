@@ -14732,6 +14732,38 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    const comparisonMatch = normalizedPath.match(/^\/api\/clients\/([^/]+)\/scope-comparisons$/)
+    if (comparisonMatch) {
+      const session = await requireSession(request, response)
+      if (!session) return
+      const privateHeaders = { 'Cache-Control': 'no-store' }
+      if (session.user.role !== 'owner' || request.headers['x-preview-mode'] === '1' ||
+          request.headers['x-preview-as'] || isCrossSiteOrigin(request)) {
+        sendJson(response, 403, { error: 'Scope comparisons are private to owners.' }, privateHeaders)
+        return
+      }
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        sendJson(response, 405, { error: 'Method not allowed.' }, { ...privateHeaders, Allow: 'GET, POST' })
+        return
+      }
+      if (request.method === 'POST' && !isJsonContentType(request)) {
+        sendJson(response, 415, { error: 'application/json required' }, privateHeaders)
+        return
+      }
+      const clientId = comparisonMatch[1]
+      try {
+        const comparisons = request.method === 'GET'
+          ? await appDataStore.getClientScopeComparisons(clientId)
+          : await appDataStore.saveClientScopeComparison(clientId, await readJsonBody(request), session.user.id)
+        sendJson(response, 200, { comparisons }, privateHeaders)
+      } catch (error) {
+        if (error instanceof SyntaxError) sendJson(response, 400, { error: 'Invalid JSON.' }, privateHeaders)
+        else if ([400, 404, 409, 413].includes(error?.statusCode)) sendJson(response, error.statusCode, { error: error.message }, privateHeaders)
+        else throw error
+      }
+      return
+    }
+
     const scopeBaselineMatch = normalizedPath.match(/^\/api\/clients\/([^/]+)\/scope-baseline(\/requote)?$/)
     if (scopeBaselineMatch) {
       const session = await requireSession(request, response)

@@ -177,7 +177,7 @@ const localDataPath = path.join(projectRoot, 'tmp', 'app-data.json')
 // `splitTimeEntry` writes an activity-log row, which on the file backend lives
 // in this second file — snapshot/restore it for the same reason.
 const localAuthPath = path.join(projectRoot, 'tmp', 'auth-state.json')
-const extraLedgerPaths = ['client-rate-agreements.json', 'advance-payments.json'].map((name) => path.join(projectRoot, 'tmp', name))
+const extraLedgerPaths = ['client-rate-agreements.json', 'advance-payments.json', 'client-scope-comparisons.json'].map((name) => path.join(projectRoot, 'tmp', name))
 const savedExtraLedgers = new Map()
 
 let savedContents = null
@@ -64977,6 +64977,109 @@ describe('payroll test notifications', () => {
     const entries = await store.listNotifications('owner', { limit: 1 })
     expect(entries[0].link).toContain('person=staff&entry=time-real')
     expect(await store.unreadNotificationCount('owner')).toBe(3)
+  })
+})
+
+describe('private client scope comparisons', () => {
+  const requestId = 'ef484172-2aa1-4e50-81d8-9d0f0e705cb9'
+  const nextId = 'f100e69d-23ee-4193-9cc1-bef57d9caf90'
+  const side = { date: '', prospect: { company: 'Example' }, inputs: { transactions: 0 }, selections: [], lines: [] }
+  const payload = { id: requestId, previousId: null, sourceId: null, note: 'Internal review',
+    original: side, current: { ...side, inputs: { transactions: 190 } } }
+  const save = (input, clientId = 'c1', actor = 'owner') => store.saveClientScopeComparison(clientId, input, actor)
+
+  it('keeps both frozen sides outside the bulk save and proposals, with atomic retries and stale revisions refused', async () => {
+    await store.write(workspace({ clients: [{ id: 'c1', name: 'Acme' }, { id: 'c2', name: 'Other' }] }))
+    const before = await readFile(localAuthPath, 'utf8')
+    expect(await store.getClientScopeComparisons('c1')).toEqual([])
+    await expect(store.getClientScopeComparisons('unknown')).rejects.toMatchObject({ statusCode: 404 })
+    await expect(save(payload, 'unknown')).rejects.toMatchObject({ statusCode: 404 })
+    await expect(save(payload, 'c1', '')).rejects.toMatchObject({ statusCode: 400 })
+    const [a, retry, competing] = await Promise.allSettled([save(payload), save(payload), save({ ...payload, id: nextId })])
+    expect(a).toMatchObject({ status: 'fulfilled', value: [{ ...payload, actorId: 'owner', clientId: 'c1' }] })
+    expect(retry).toEqual(a)
+    expect(competing).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+    await expect(save({ ...payload, note: 'Different' })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(save(payload, 'c2')).rejects.toMatchObject({ statusCode: 409 })
+    await expect(save(payload, 'c1', 'another')).rejects.toMatchObject({ statusCode: 409 })
+    await expect(save({ ...payload, id: nextId, previousId: requestId }, 'c2')).rejects.toMatchObject({ statusCode: 409 })
+    expect(await store.getClientScopeComparisons('c2')).toEqual([])
+    const revised = { ...payload, id: nextId, previousId: requestId, current: { ...side, inputs: { transactions: 300 } } }
+    const latest = await save(revised)
+    expect(latest).toMatchObject([revised, payload])
+    expect(await save(payload)).toEqual(latest)
+    expect(await readFile(localAuthPath, 'utf8')).toBe(before)
+    const bulk = await store.read()
+    expect(JSON.stringify(bulk)).not.toContain(payload.note)
+    await store.write(bulk)
+    expect(await store.getClientScopeComparisons('c1')).toEqual(latest)
+  })
+
+  it('checks source ownership, including an old accepted prospect linked by a signed original', async () => {
+    vi.spyOn(store, 'getClientScopeBaseline').mockResolvedValue({ id: 'manual-baseline' })
+    const proposal = vi.spyOn(store, 'getProposal').mockResolvedValue({ status: 'accepted', clientId: 'other' })
+    const engagements = vi.spyOn(store, 'listEngagements').mockResolvedValue([{ status: 'signed' }])
+    const historic = { ...payload, sourceId: 'accepted-old' }
+    await expect(save(historic)).rejects.toMatchObject({ statusCode: 409 })
+    expect(engagements).not.toHaveBeenCalled()
+    proposal.mockResolvedValueOnce({ status: 'draft', clientId: 'c1' })
+    await expect(save(historic)).rejects.toMatchObject({ statusCode: 409 })
+    proposal.mockResolvedValue({ status: 'accepted', clientId: null })
+    engagements.mockResolvedValueOnce([{ status: 'void' }, { status: 'superseded', signedAt: null }])
+    await expect(save(historic)).rejects.toMatchObject({ statusCode: 409 })
+    expect(await save(historic)).toMatchObject([historic])
+    expect(engagements).toHaveBeenCalledWith({ clientId: 'c1', kind: 'original', proposalId: historic.sourceId })
+    const manual = { ...payload, sourceId: 'manual-baseline', id: nextId, previousId: requestId }
+    expect(await save(manual)).toMatchObject([manual, historic])
+  })
+
+  it('serializes PostgreSQL saves by client, binds IDs, handles JSONB order and rolls back conflicts', async () => {
+    const ledger = []
+    const sqlLog = []
+    const query = async (sql, params) => {
+      sqlLog.push(sql.trim().split('\n')[0])
+      if (sql.includes('pg_advisory_xact_lock')) expect(params).toEqual(['client_scope_comparison:c1'])
+      if (sql.includes('select name from clients')) return { rows: [{ name: 'Acme' }] }
+      if (sql.includes('from client_scope_comparisons')) {
+        expect(sql).toContain('where client_id = $1 order by sequence desc')
+        expect(params).toEqual(['c1'])
+        return { rows: ledger }
+      }
+      if (sql.includes('from client_scope_baselines')) {
+        expect(sql).toContain("p.status = 'accepted'")
+        expect(sql).toContain('p.client_id is null')
+        expect(sql).toContain("e.kind = 'original'")
+        expect(params[0]).toBe('c1')
+        return { rows: params[1] === 'valid' ? [{}] : [] }
+      }
+      if (sql.includes('insert into client_scope_comparisons')) {
+        const [id, clientId, previousId, sourceId, original, current, note, actorId, createdAt] = params
+        expect(sql).toContain('on conflict do nothing returning id')
+        expect(sql).not.toContain(payload.note)
+        if (id === nextId) return { rows: [] }
+        ledger.unshift({ id, clientId, previousId, sourceId, note, actorId, createdAt: new Date(createdAt),
+          original: jsonbLike(JSON.parse(original)), current: jsonbLike(JSON.parse(current)) })
+        return { rows: [{ id }] }
+      }
+      return { rows: [] }
+    }
+    store.pool = { query, connect: async () => ({ query, release() {} }) }
+    const entry = { ...payload, sourceId: 'valid' }
+    const saved = await save(entry)
+    expect(saved).toMatchObject([entry])
+    expect(sqlLog).toMatchObject([
+      'BEGIN', 'select pg_advisory_xact_lock(hashtext($1))', 'select name from clients where id = $1',
+      expect.stringContaining('select id, client_id'), expect.stringContaining('from client_scope_baselines'),
+      'insert into client_scope_comparisons', 'COMMIT',
+    ])
+    expect(await save(entry)).toEqual(saved)
+    expect(sqlLog.filter(sql => sql.startsWith('insert'))).toHaveLength(1)
+    expect(await store.getClientScopeComparisons('c1')).toEqual(saved)
+    for (const previous of [{ previousId: null }, { previousId: requestId, sourceId: 'unrelated' }, { previousId: requestId }]) {
+      await expect(save({ ...entry, id: nextId, ...previous })).rejects.toMatchObject({ statusCode: 409 })
+      expect(sqlLog.at(-1)).toBe('ROLLBACK')
+    }
+    expect(ledger).toHaveLength(1)
   })
 })
 

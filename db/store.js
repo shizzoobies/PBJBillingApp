@@ -66,6 +66,7 @@ import {
 } from '../lib/plan-cadence.js'
 import { checkBillingMonths, takeBillingEdits, billingChanges, monthlyFeeChange, lockBillingClient, previousHourlyBaseline, persistBillingChanges } from '../lib/client-billing-history.js'
 import { dateOnlyInZone, firmTimeZone, firmToday } from '../lib/firm-time.js'
+import { parseScopeComparison } from '../lib/scope-comparison.js'
 import { validReviewDay } from '../lib/client-review-calendar.js'
 import { originalScopeLines, includedScopeServiceIds } from '../lib/proposal-scope.js'
 import {
@@ -320,6 +321,7 @@ const localAuthPath = path.join(projectRoot, 'tmp', 'auth-state.json')
 const localFeatureRequestsPath = path.join(projectRoot, 'tmp', 'feature-requests.json')
 const localFeedbackLedgerPath = path.join(projectRoot, 'tmp', 'feedback-attachments.json')
 const localClientScopeReviewPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
+const localScopeComparisonsPath = path.join(projectRoot, 'tmp', 'client-scope-comparisons.json')
 const localScopeBaselinesPath = path.join(projectRoot, 'tmp', 'client-scope-baselines.json')
 const localRateAgreementsPath = path.join(projectRoot, 'tmp', 'client-rate-agreements.json')
 const sessionTtlMs = 1000 * 60 * 60 * 24 * 7
@@ -6892,6 +6894,16 @@ export class AppDataStore {
         create table if not exists client_scope_baselines (
           client_id text primary key, id uuid unique not null,
           proposal_date date, lines jsonb not null, recorded_at timestamptz not null, recorded_by text not null
+        )
+      `)
+      await this.pool.query(`
+        create table if not exists client_scope_comparisons (
+          sequence bigint generated always as identity,
+          id uuid primary key, client_id text not null, previous_id uuid, source_id text,
+          original jsonb not null, current_scope jsonb not null,
+          note text not null check (char_length(note) <= 2000),
+          actor_id text not null, created_at timestamptz not null,
+          unique (client_id, sequence)
         )
       `)
       await this.pool.query(`
@@ -14503,13 +14515,108 @@ export class AppDataStore {
   // always the calculator's answer — the letter, the PDF and the list read it
   // and nothing else ever computes a price.
 
-  async _scopeClientName(clientId) {
-    if (this.pool) {
-      const { rows } = await this.pool.query('select name from clients where id = $1', [clientId])
+  async _scopeClientName(clientId, runner = this.pool) {
+    if (runner) {
+      const { rows } = await runner.query('select name from clients where id = $1', [clientId])
       return rows[0]?.name
     }
     const data = await readJson(localDataPath)
     return data.clients?.find(client => client.id === clientId)?.name
+  }
+
+  // Owner-only saved comparisons are outside both the workspace and proposals.
+  // The comparison retains its own numbers. Only the optional source link is
+  // checked against the client's existing original or accepted proposal.
+  async _comparisonSourceAllowed(clientId, sourceId, runner) {
+    if (!sourceId) return true
+    if (runner) {
+      const { rows } = await runner.query(`
+        select 1 from client_scope_baselines where client_id = $1 and id::text = $2
+        union all
+        select 1 from proposals p where p.id = $2 and p.status = 'accepted'
+          and (p.client_id = $1 or (p.client_id is null and exists (
+            select 1 from engagements e where e.proposal_id = p.id and e.client_id = $1
+              and e.kind = 'original' and (e.status = 'signed' or (e.status = 'superseded' and e.signed_at is not null))
+          ))) limit 1`, [clientId, sourceId])
+      return rows.length > 0
+    }
+    if ((await this.getClientScopeBaseline(clientId))?.id === sourceId) return true
+    const proposal = await this.getProposal(sourceId)
+    if (proposal?.status !== 'accepted') return false
+    if (proposal.clientId != null) return proposal.clientId === clientId
+    const originals = await this.listEngagements({ clientId, proposalId: sourceId, kind: 'original' })
+    return originals.some(entry => entry.status === 'signed' || (entry.status === 'superseded' && entry.signedAt))
+  }
+
+  async _scopeComparisonsFor(clientId, runner, ledger) {
+    if (!await this._scopeClientName(clientId, runner)) throw new ClientScopeReviewError(404, 'Client not found.')
+    if (runner) {
+      const { rows } = await runner.query(`
+        select id, client_id as "clientId", previous_id as "previousId", source_id as "sourceId",
+          original, current_scope as "current", note, actor_id as "actorId", created_at as "createdAt"
+        from client_scope_comparisons where client_id = $1 order by sequence desc`, [clientId])
+      return rows.map(row => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }))
+    }
+    const rows = ledger ?? (existsSync(localScopeComparisonsPath) ? await readJson(localScopeComparisonsPath) : [])
+    return rows.filter(row => row.clientId === clientId)
+  }
+
+  async getClientScopeComparisons(clientId) {
+    return this._scopeComparisonsFor(clientId, this.pool)
+  }
+
+  async saveClientScopeComparison(clientId, input, actorId) {
+    if (typeof actorId !== 'string' || !actorId.trim()) throw new ClientScopeReviewError(400, 'An owner is required.')
+    const entry = { ...parseScopeComparison(input), clientId, actorId }
+    const conflict = () => { throw new ClientScopeReviewError(409, 'This comparison request has already been used. Reload and try again.') }
+    const save = async (runner, ledger) => {
+      const history = await this._scopeComparisonsFor(clientId, runner, ledger)
+      const existing = (ledger ?? history).find(row => row.id === entry.id)
+      if (existing) {
+        // PostgreSQL JSONB reorders keys. An exact retry after a lost response
+        // returns the latest history even if another revision has since landed.
+        if (stableStringify(existing) !== stableStringify({ ...entry, createdAt: existing.createdAt })) conflict()
+        return history
+      }
+      if ((history[0]?.id ?? null) !== entry.previousId) {
+        throw new ClientScopeReviewError(409, 'Another comparison was saved. Reload Scope before saving again.')
+      }
+      if (!await this._comparisonSourceAllowed(clientId, entry.sourceId, runner)) {
+        throw new ClientScopeReviewError(409, 'The original is unavailable for this client. Reload Scope to check the source.')
+      }
+      const saved = { ...entry, createdAt: nowIso() }
+      if (runner) {
+        const result = await runner.query(`
+          insert into client_scope_comparisons
+            (id, client_id, previous_id, source_id, original, current_scope, note, actor_id, created_at)
+          values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9)
+          on conflict do nothing returning id`,
+          [entry.id, clientId, entry.previousId, entry.sourceId, JSON.stringify(entry.original),
+            JSON.stringify(entry.current), entry.note, actorId, saved.createdAt])
+        if (!result.rows.length) conflict()
+      } else {
+        const temporary = localScopeComparisonsPath + '.' + randomUUID() + '.tmp'
+        try {
+          await fsWriteFile(temporary, JSON.stringify([saved, ...ledger]), { mode: 0o600 })
+          await rename(temporary, localScopeComparisonsPath)
+        } catch (err) {
+          await rm(temporary, { force: true }).catch(() => {})
+          throw err
+        }
+      }
+      return [saved, ...history]
+    }
+
+    if (this.pool) {
+      return this._withTransaction(async runner => {
+        await runner.query('select pg_advisory_xact_lock(hashtext($1))', ['client_scope_comparison:' + clientId])
+        return save(runner)
+      })
+    }
+    return enqueueFileOperation(localScopeComparisonsPath, async () => {
+      const rows = existsSync(localScopeComparisonsPath) ? JSON.parse(await readFile(localScopeComparisonsPath, 'utf8')) : []
+      return save(null, rows)
+    })
   }
 
   async getClientScopeBaseline(clientId) {
