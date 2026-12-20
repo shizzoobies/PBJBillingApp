@@ -462,6 +462,7 @@ describe('the waiting guards on reordered and hidden lists', () => {
     expect(stepLabels(container)).toEqual(['Alpha'])
     const box = taskItem(container, 'Alpha').querySelector('input[type="checkbox"]')
     expect(box).toBeDisabled()
+    expect(box).toHaveAccessibleName('Alpha')
   })
 
   it('still counts hidden done siblings: the last open sub-step of a waiting step stays disabled', () => {
@@ -482,6 +483,7 @@ describe('the waiting guards on reordered and hidden lists', () => {
     expect(subTitles(taskItem(container, 'Payroll'))).toEqual(['Run the file'])
     const box = subRow(container, 'Run the file').querySelector('input[type="checkbox"]')
     expect(box).toBeDisabled()
+    expect(box).toHaveAccessibleName('Run the file')
     expect((box as HTMLInputElement).title).toBe('The step above is waiting - clear it first')
   })
 

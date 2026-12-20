@@ -172,6 +172,22 @@ const TASK_AREAS: Array<{ key: TaskArea; label: string }> = [
   { key: 'standard', label: 'Standard' },
   { key: 'completed', label: 'Completed' },
 ]
+
+function TaskAreaPanel({ area, activeArea, children }: { area: TaskArea; activeArea: TaskArea; children: ReactNode }) {
+  const selected = area === activeArea
+  return (
+    <div
+      id={`task-panel-${area}`}
+      role="tabpanel"
+      aria-labelledby={`task-tab-${area}`}
+      hidden={!selected}
+      tabIndex={selected ? 0 : -1}
+    >
+      {selected ? children : null}
+    </div>
+  )
+}
+
 type CreateMode = 'one-time' | 'repeating' | null
 
 /**
@@ -738,7 +754,7 @@ export function ChecklistsPage() {
         {/* In progress / Repeating / Standard. Lives in the Tasks panel header
             so the "+ New" button stays reachable from every area. */}
         <div className="task-area-tabs" role="tablist" aria-label="Task areas">
-          {TASK_AREAS.map((area) => {
+          {TASK_AREAS.map((area, index) => {
             const isActive = area.key === activeArea
             const count = areaCounts[area.key]
             const classes = [
@@ -753,7 +769,25 @@ export function ChecklistsPage() {
                 key={area.key}
                 type="button"
                 role="tab"
+                id={`task-tab-${area.key}`}
                 aria-selected={isActive}
+                aria-controls={`task-panel-${area.key}`}
+                tabIndex={isActive ? 0 : -1}
+                onKeyDown={(event) => {
+                  const last = TASK_AREAS.length - 1
+                  let next: number
+                  switch (event.key) {
+                    case 'ArrowLeft': next = index === 0 ? last : index - 1; break
+                    case 'ArrowRight': next = index === last ? 0 : index + 1; break
+                    case 'Home': next = 0; break
+                    case 'End': next = last; break
+                    default: return
+                  }
+                  event.preventDefault()
+                  const nextArea = TASK_AREAS[next].key
+                  setArea(nextArea)
+                  document.getElementById(`task-tab-${nextArea}`)?.focus()
+                }}
                 className={classes}
                 onClick={() => setArea(area.key)}
               >
@@ -785,107 +819,124 @@ export function ChecklistsPage() {
           </p>
         ) : null}
 
-        {activeArea !== 'progress' ? null : (
-        <ChecklistInProgressSection
-          activeEmployeeId={activeEmployeeId}
-          checklists={visibleChecklists}
-          checklistTemplates={data.checklistTemplates}
-          clients={data.clients}
-          employees={data.employees}
-          onAddSubItem={addSubItem}
-          onAddSubSubItem={addSubSubItem}
-          onBulkAddItems={bulkAddChecklistItems}
-          onDeleteChecklist={deleteChecklist}
-          onDeleteItem={deleteChecklistItem}
-          onRemoveSubItem={removeSubItem}
-          onRemoveSubSubItem={removeSubSubItem}
-          onReorderItems={reorderChecklistItems}
-          onSetViewers={setChecklistViewers}
-          onToggle={toggleChecklistItem}
-          onToggleSubItem={toggleSubItem}
-          onUpdateSubItemWaiting={updateSubItemWaiting}
-          onToggleSubSubItem={toggleSubSubItem}
-          onUpdateItem={updateChecklistItem}
-          ownerMode={ownerMode}
-          role={role}
-          timeEntries={data.timeEntries}
-          heldFocusId={heldFocusId}
-          focusJump={focusJump}
-          onReleaseHeldFocus={() => setHeldFocus(null)}
-        />
-        )}
+        <TaskAreaPanel area="progress" activeArea={activeArea}>
+          <ChecklistInProgressSection
+            activeEmployeeId={activeEmployeeId}
+            checklists={visibleChecklists}
+            checklistTemplates={data.checklistTemplates}
+            clients={data.clients}
+            employees={data.employees}
+            onAddSubItem={addSubItem}
+            onAddSubSubItem={addSubSubItem}
+            onBulkAddItems={bulkAddChecklistItems}
+            onDeleteChecklist={deleteChecklist}
+            onDeleteItem={deleteChecklistItem}
+            onRemoveSubItem={removeSubItem}
+            onRemoveSubSubItem={removeSubSubItem}
+            onReorderItems={reorderChecklistItems}
+            onSetViewers={setChecklistViewers}
+            onToggle={toggleChecklistItem}
+            onToggleSubItem={toggleSubItem}
+            onUpdateSubItemWaiting={updateSubItemWaiting}
+            onToggleSubSubItem={toggleSubSubItem}
+            onUpdateItem={updateChecklistItem}
+            ownerMode={ownerMode}
+            role={role}
+            timeEntries={data.timeEntries}
+            heldFocusId={heldFocusId}
+            focusJump={focusJump}
+            onReleaseHeldFocus={() => setHeldFocus(null)}
+          />
+        </TaskAreaPanel>
       </section>
 
       {/* Outside the Tasks panel, like the other area managers — the tabs live
           in that panel's header but each area renders its own panel below. */}
-      {activeArea === 'completed' ? (
+      <TaskAreaPanel area="completed" activeArea={activeArea}>
         <CompletedTasksSection
           rows={completedRows}
           clients={data.clients}
           employees={data.employees}
         />
-      ) : null}
+      </TaskAreaPanel>
 
-      {ownerMode && activeArea === 'repeating' ? (
-        <RepeatingTasksManager
-          clients={data.clients}
-          employees={data.employees}
-          onAddItem={addChecklistTemplateItem}
-          onAddStage={addTemplateStage}
-          onAddSubItem={addChecklistTemplateSubItem}
-          onAddSubSubItem={addChecklistTemplateSubSubItem}
-          onApplyToClient={applyTemplateToClient}
-          onBulkAddItems={bulkAddChecklistTemplateItems}
-          onDeleteItem={removeChecklistTemplateItem}
-          onDeleteTemplate={deleteChecklistTemplate}
-          onDuplicate={duplicateChecklistTemplate}
-          onGenerateNow={handleGenerateNow}
-          onPatchStage={patchTemplateStage}
-          onRemoveSubItem={removeChecklistTemplateSubItem}
-          onRemoveSubSubItem={removeChecklistTemplateSubSubItem}
-          onRemoveStage={removeTemplateStage}
-          onReorderItems={reorderChecklistTemplateItems}
-          onReorderStages={reorderTemplateStages}
-          onSetItemAssignee={setChecklistTemplateItemAssignee}
-          onSetItemDueDate={setChecklistTemplateItemDueDate}
-          onSetViewers={setTemplateViewers}
-          onUpdateItem={updateChecklistTemplateItem}
-          onUpdateSubItem={updateChecklistTemplateSubItem}
-          onUpdateSubSubItem={updateChecklistTemplateSubSubItem}
-          onUpdateTemplate={updateChecklistTemplate}
-          templates={data.checklistTemplates}
-        />
-      ) : null}
+      <TaskAreaPanel area="repeating" activeArea={activeArea}>
+        {ownerMode ? (
+          <RepeatingTasksManager
+            clients={data.clients}
+            employees={data.employees}
+            onAddItem={addChecklistTemplateItem}
+            onAddStage={addTemplateStage}
+            onAddSubItem={addChecklistTemplateSubItem}
+            onAddSubSubItem={addChecklistTemplateSubSubItem}
+            onApplyToClient={applyTemplateToClient}
+            onBulkAddItems={bulkAddChecklistTemplateItems}
+            onDeleteItem={removeChecklistTemplateItem}
+            onDeleteTemplate={deleteChecklistTemplate}
+            onDuplicate={duplicateChecklistTemplate}
+            onGenerateNow={handleGenerateNow}
+            onPatchStage={patchTemplateStage}
+            onRemoveSubItem={removeChecklistTemplateSubItem}
+            onRemoveSubSubItem={removeChecklistTemplateSubSubItem}
+            onRemoveStage={removeTemplateStage}
+            onReorderItems={reorderChecklistTemplateItems}
+            onReorderStages={reorderTemplateStages}
+            onSetItemAssignee={setChecklistTemplateItemAssignee}
+            onSetItemDueDate={setChecklistTemplateItemDueDate}
+            onSetViewers={setTemplateViewers}
+            onUpdateItem={updateChecklistTemplateItem}
+            onUpdateSubItem={updateChecklistTemplateSubItem}
+            onUpdateSubSubItem={updateChecklistTemplateSubSubItem}
+            onUpdateTemplate={updateChecklistTemplate}
+            templates={data.checklistTemplates}
+          />
+        ) : (
+          <StaffRecurringTemplatesView data={data} />
+        )}
+      </TaskAreaPanel>
 
-      {ownerMode && activeArea === 'standard' ? (
-        <StandardTemplatesManager
-          clients={data.clients}
-          employees={data.employees}
-          onAddItem={addChecklistTemplateItem}
-          onAddStage={addTemplateStage}
-          onAddSubItem={addChecklistTemplateSubItem}
-          onAddSubSubItem={addChecklistTemplateSubSubItem}
-          onApplyToClient={applyTemplateToClient}
-          onBulkAddItems={bulkAddChecklistTemplateItems}
-          onCreateStandard={createStandardTemplate}
-          onDeleteItem={removeChecklistTemplateItem}
-          onDeleteTemplate={deleteChecklistTemplate}
-          onPatchStage={patchTemplateStage}
-          onRemoveStage={removeTemplateStage}
-          onRemoveSubItem={removeChecklistTemplateSubItem}
-          onRemoveSubSubItem={removeChecklistTemplateSubSubItem}
-          onReorderItems={reorderChecklistTemplateItems}
-          onReorderStages={reorderTemplateStages}
-          onSetItemAssignee={setChecklistTemplateItemAssignee}
-          onSetItemDueDate={setChecklistTemplateItemDueDate}
-          onSetViewers={setTemplateViewers}
-          onUpdateItem={updateChecklistTemplateItem}
-          onUpdateSubItem={updateChecklistTemplateSubItem}
-          onUpdateSubSubItem={updateChecklistTemplateSubSubItem}
-          onUpdateTemplate={updateChecklistTemplate}
-          templates={data.checklistTemplates}
-        />
-      ) : null}
+      <TaskAreaPanel area="standard" activeArea={activeArea}>
+        {ownerMode ? (
+          <StandardTemplatesManager
+            clients={data.clients}
+            employees={data.employees}
+            onAddItem={addChecklistTemplateItem}
+            onAddStage={addTemplateStage}
+            onAddSubItem={addChecklistTemplateSubItem}
+            onAddSubSubItem={addChecklistTemplateSubSubItem}
+            onApplyToClient={applyTemplateToClient}
+            onBulkAddItems={bulkAddChecklistTemplateItems}
+            onCreateStandard={createStandardTemplate}
+            onDeleteItem={removeChecklistTemplateItem}
+            onDeleteTemplate={deleteChecklistTemplate}
+            onPatchStage={patchTemplateStage}
+            onRemoveStage={removeTemplateStage}
+            onRemoveSubItem={removeChecklistTemplateSubItem}
+            onRemoveSubSubItem={removeChecklistTemplateSubSubItem}
+            onReorderItems={reorderChecklistTemplateItems}
+            onReorderStages={reorderTemplateStages}
+            onSetItemAssignee={setChecklistTemplateItemAssignee}
+            onSetItemDueDate={setChecklistTemplateItemDueDate}
+            onSetViewers={setTemplateViewers}
+            onUpdateItem={updateChecklistTemplateItem}
+            onUpdateSubItem={updateChecklistTemplateSubItem}
+            onUpdateSubSubItem={updateChecklistTemplateSubSubItem}
+            onUpdateTemplate={updateChecklistTemplate}
+            templates={data.checklistTemplates}
+          />
+        ) : (
+          <StaffStandardTemplatesView
+            templates={data.checklistTemplates}
+            employees={data.employees}
+            // Accountants only — a bookkeeper still asks an owner. `visibleClients`
+            // is already scoped to this person's assignments, and the server
+            // re-checks it, so a stale client list can't widen anything.
+            canApply={effectiveUser?.staffRole === 'Accountant'}
+            clients={visibleClients}
+            onApplyToClient={applyTemplateToClient}
+          />
+        )}
+      </TaskAreaPanel>
 
       {ownerMode ? (
         <RecycleBinSection
@@ -894,25 +945,6 @@ export function ChecklistsPage() {
           onEmptyBin={emptyChecklistRecycleBin}
           onRestore={restoreChecklist}
           recycledChecklists={data.recycledChecklists ?? []}
-        />
-      ) : null}
-
-      {/* Team members see the firm's standard blueprints read-only (the owner
-          keeps the full editor above). Lets them know what standard work exists
-          so they don't re-create it; an owner applies one to a client. */}
-      {!ownerMode && activeArea === 'repeating' ? (
-        <StaffRecurringTemplatesView data={data} />
-      ) : null}
-      {!ownerMode && activeArea === 'standard' ? (
-        <StaffStandardTemplatesView
-          templates={data.checklistTemplates}
-          employees={data.employees}
-          // Accountants only — a bookkeeper still asks an owner. `visibleClients`
-          // is already scoped to this person's assignments, and the server
-          // re-checks it, so a stale client list can't widen anything.
-          canApply={effectiveUser?.staffRole === 'Accountant'}
-          clients={visibleClients}
-          onApplyToClient={applyTemplateToClient}
         />
       ) : null}
     </section>
@@ -4699,6 +4731,7 @@ function DraggableTaskList({
                 </span>
               ) : null}
               <input
+                aria-label={item.label}
                 checked={item.done}
                 disabled={!allowToggle || (itemWaitTitle !== undefined && !ownerTicksWaits)}
                 onChange={() => void onToggle(checklistId, item.id)}
@@ -4990,6 +5023,7 @@ function DraggableTaskList({
                           </span>
                         ) : null}
                         <input
+                          aria-label={sub.title}
                           checked={sub.done}
                           disabled={!allowToggle || (subWaitTitle !== undefined && !ownerTicksWaits)}
                           onChange={() => onToggleSubItem(item.id, sub.id)}
@@ -5197,6 +5231,7 @@ function DraggableTaskList({
                               }
                             >
                               <input
+                                aria-label={subSub.title}
                                 checked={subSub.done}
                                 disabled={
                                   !allowToggle || (subSubWaitTitle !== undefined && !ownerTicksWaits)

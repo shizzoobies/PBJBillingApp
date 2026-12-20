@@ -135,6 +135,31 @@ beforeEach(() => {
   signInAs(BRITTANY, false)
 })
 
+describe('Task area keyboard tabs', () => {
+  it.each([false, true])('selects and focuses each tab for owner=%s', (isOwner) => {
+    signInAs(isOwner ? 'emp-patrice' : BRITTANY, isOwner)
+    renderArea('progress')
+    const tabs = screen.getAllByRole('tab')
+    const checkActive = (index: number) => {
+      expect(tabs.filter((tab) => tab.tabIndex === 0)).toEqual([tabs[index]])
+      expect(tabs[index]).toHaveAttribute('aria-selected', 'true')
+      const panel = screen.getByRole('tabpanel')
+      expect(panel.id).toBe(tabs[index].getAttribute('aria-controls'))
+      expect(panel).toHaveAttribute('aria-labelledby', tabs[index].id)
+    }
+    checkActive(0)
+    tabs[0].focus()
+    for (const [key, index] of [['ArrowLeft', 3], ['ArrowRight', 0], ['ArrowRight', 1], ['End', 3], ['Home', 0]] as const) {
+      fireEvent.keyDown(document.activeElement!, { key })
+      checkActive(index)
+      expect(document.activeElement).toBe(tabs[index])
+    }
+    fireEvent.click(tabs[2])
+    checkActive(2)
+    expect(tabs.every((tab) => document.getElementById(tab.getAttribute('aria-controls')!))).toBe(true)
+  })
+})
+
 describe('Active / In progress', () => {
   it('shows an employee only their own active checklists', () => {
     renderArea('progress')
