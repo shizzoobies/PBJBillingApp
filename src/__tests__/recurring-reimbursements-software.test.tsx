@@ -42,7 +42,9 @@ beforeEach(() => {
 describe('RecurringReimbursementsCard - Software', () => {
   it('moves an existing expense into Software when she ticks the box and saves', async () => {
     render(<RecurringReimbursementsCard clientId="c1" />)
+    expect(screen.getByRole('button', { name: 'Add' }).closest('form')).toHaveClass('recurring-reimbursement-fields')
     fireEvent.click(screen.getByRole('button', { name: 'Edit QuickBooks Online' }))
+    expect(screen.getByRole('button', { name: 'Save changes' }).closest('li')).toHaveClass('recurring-reimbursement-fields')
     const box = screen.getAllByRole('checkbox', { name: /Software/ })[0] as HTMLInputElement
     expect(box.checked).toBe(false)
     fireEvent.click(box)

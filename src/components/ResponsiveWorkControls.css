@@ -1,0 +1,209 @@
+/* Reimbursement forms also render inside full-width client cards. Size the
+   columns to the available card width, including the invoice detail panel. */
+.reimbursement-card {
+  container-type: inline-size;
+  container-name: reimbursements;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reimbursement-fields {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 120px auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.recurring-reimbursement-fields {
+  grid-template-columns: minmax(0, 1fr) 120px 140px 140px auto;
+}
+
+.reimbursement-fields .field,
+.reimbursement-fields .input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reimbursement-coverage-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.reimbursement-row {
+  flex-wrap: wrap;
+}
+
+.reimbursement-row > div {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+@container reimbursements (max-width: 590px) {
+  .reimbursement-fields {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+
+  .reimbursement-fields > button {
+    justify-self: start;
+  }
+}
+
+@container reimbursements (max-width: 700px) {
+  .recurring-reimbursement-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container reimbursements (max-width: 400px) {
+  .reimbursement-coverage-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The team table is the only part of My Week that needs horizontal scrolling. */
+#my-week .my-week-team {
+  min-width: 0;
+  overflow: visible;
+}
+
+#my-week .my-week-team-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  /* Keep the table's absolutely positioned accessible labels inside it. */
+  position: relative;
+}
+
+#my-week .my-week-team-table {
+  min-width: 35rem;
+}
+
+#my-week .my-week-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#my-week .my-week-row,
+#my-week .my-week-tasks,
+#my-week .my-week-row-name,
+#my-week .my-week-add label,
+#my-week .my-week-note .input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#my-week .my-week-team-table th:first-child {
+  min-width: 9rem;
+  overflow-wrap: anywhere;
+}
+
+#my-week .my-week-row-name {
+  overflow-wrap: anywhere;
+}
+
+#active-board :is(.board-scroll, .board-group-columns) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
+#active-board :is(.board-client-name, .board-step-label, .board-column-header strong) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contact-group-section,
+.plan-row > .contact-edit-fields {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.plan-row > .contact-edit-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.contact-edit-fields :is(input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plan-row > .contact-row-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+#invoices .panel,
+#invoices :is(.invoice-preview-header, .invoice-line, .queue-row) > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#invoices :is(.field, .input) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 1360px) {
+  #invoices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace:has(#delayed) {
+    min-width: 0;
+  }
+
+  #delayed {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  #delayed .page-header,
+  #delayed .page-header-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #delayed .list-search {
+    flex: 1 1 180px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .plan-row > .contact-edit-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contacts-filter-bar .list-search {
+    min-width: 0;
+  }
+
+  #contacts-directory .client-section-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  #contacts-directory .client-section-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
+  #contacts-directory .section-heading-actions {
+    display: contents;
+  }
+
+  #my-week .my-week-add .input {
+    min-width: min(240px, 100%);
+    max-width: 100%;
+  }
+
+  #my-week .my-week-task-status {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  #my-week .my-week-daypick {
+    flex-wrap: wrap;
+  }
+}

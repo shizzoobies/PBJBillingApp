@@ -1057,48 +1057,50 @@ function TeamWeeks({
       {lines.length === 0 ? (
         <p className="my-week-empty">Nobody has open work due this month.</p>
       ) : (
-        <table className="my-week-team-table">
-          <thead>
-            <tr>
-              <th scope="col">Person</th>
-              <th scope="col">Clients</th>
-              <th scope="col">Not planned</th>
-              <th scope="col">In questions</th>
-              <th scope="col">Answered</th>
-              <th scope="col">Finished for month</th>
-              <th scope="col">
-                <span className="visually-hidden">Look</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line) => (
-              <tr key={line.id} className={line.id === viewedId ? 'is-viewed' : undefined}>
-                <th scope="row">{line.name}</th>
-                {line.view ? (
-                  <>
-                    <td>{line.view.rows.filter((row) => !row.noOpenWork).length}</td>
-                    <td>{line.view.notPlannedCount}</td>
-                    <td>{line.view.questions.length}</td>
-                    <td>{line.view.answered.length}</td>
-                    <td>{line.view.finishedClientCount}</td>
-                  </>
-                ) : (
-                  <td colSpan={5}>{line.state === 'loading' ? 'Loading…' : 'Could not be read'}</td>
-                )}
-                <td>
-                  {line.id === viewedId ? (
-                    <span className="my-week-team-here">On screen</span>
-                  ) : (
-                    <button type="button" className="ghost-action" onClick={() => onLook(line.id)}>
-                      Look<span className="visually-hidden"> at {line.name}'s week</span>
-                    </button>
-                  )}
-                </td>
+        <div className="my-week-team-scroll" role="region" aria-label="Team work table" tabIndex={0}>
+          <table className="my-week-team-table">
+            <thead>
+              <tr>
+                <th scope="col">Person</th>
+                <th scope="col">Clients</th>
+                <th scope="col">Not planned</th>
+                <th scope="col">In questions</th>
+                <th scope="col">Answered</th>
+                <th scope="col">Finished for month</th>
+                <th scope="col">
+                  <span className="visually-hidden">Look</span>
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {lines.map((line) => (
+                <tr key={line.id} className={line.id === viewedId ? 'is-viewed' : undefined}>
+                  <th scope="row">{line.name}</th>
+                  {line.view ? (
+                    <>
+                      <td>{line.view.rows.filter((row) => !row.noOpenWork).length}</td>
+                      <td>{line.view.notPlannedCount}</td>
+                      <td>{line.view.questions.length}</td>
+                      <td>{line.view.answered.length}</td>
+                      <td>{line.view.finishedClientCount}</td>
+                    </>
+                  ) : (
+                    <td colSpan={5}>{line.state === 'loading' ? 'Loading…' : 'Could not be read'}</td>
+                  )}
+                  <td>
+                    {line.id === viewedId ? (
+                      <span className="my-week-team-here">On screen</span>
+                    ) : (
+                      <button type="button" className="ghost-action" onClick={() => onLook(line.id)}>
+                        Look<span className="visually-hidden"> at {line.name}'s week</span>
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

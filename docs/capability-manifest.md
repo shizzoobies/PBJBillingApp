@@ -296,6 +296,8 @@ When an owner edits a client's recurring checklist setup in Checklists or on the
 
 ## Board - Active Checklists (sidebar: "Board")
 
+- Narrow Board columns fit the available width, with long client names and step labels wrapping as needed.
+
 - Active checklists grouped **by service type** ("service categories", e.g. Monthly Bookkeeping, Sales Tax, Payroll) in a **wrap grid** (as many ~320px columns per row as fit; one on a narrow screen), scrolling vertically. Each column lists the **clients with open work** of that type.
 - **Folds start closed:** a column shows only its name and client count ("Clear Feed (7)", after filters and search); click it to list its clients as folded rows (name, chips, count), then a row to open it. "Expand all" / "Collapse all" by Hide empty columns. Not remembered (a refresh closes all); none changes the groups, strip, filters or search.
 - **"Current step only" is ON by default** (remembered per user and device): rows start folded in both views; an opened row shows each checklist's current step in bold - "Step N of M - <stage>" on a staged case, else the checklist's name - who it is for, "N of M tasks done", and "Then: Step N+1 - <next stage>" when a later stage exists. Tasks are NOT listed (the step is the unit, its items its tasks); "Open checklist" opens the full card; search also matches the step. Untick for the full cards with checkboxes (each view keeps its own row folds while the page is open). Completing a client's checklist **removes that client from the column**.
@@ -312,6 +314,8 @@ When an owner edits a client's recurring checklist setup in Checklists or on the
 - **Managing columns (owner only):** "Manage columns": add, rename, reorder or delete columns and set each one's Group (type or pick; empty = none). Deleting a column moves its checklists to "Uncategorized" until re-tagged; a step that used it falls back to its recipe's default.
 
 ## Delayed page (owner + staff)
+
+- On narrow screens the search field and waiting-count badge wrap to fit the page.
 
 - Every OPEN step flagged "waiting on", grouped by client. Staff see only their assigned clients. Clear the flag from the Checklists page (or under the client) once unblocked.
 - **The list is yours, not the whole firm's**: waits that are your move or hold you up - the ones you are being waited on for, plus the ones you asked for or own the step for. Marking your part done moves it off your list onto the asker's to confirm; confirming takes it off theirs. Owners too: there's no firm-wide "everything stuck anywhere" view here.
@@ -430,6 +434,8 @@ Brittany can see her private Employee work review hours and labor cost at the bo
 
 ## Contacts
 
+- On phones, contact edit fields stack and their actions wrap, keeping all controls accessible.
+
 - Shared contact directory: name, title, email, phone, notes. Import from CSV. Lockable (owner).
 - Each contact shows the actual client NAMES it's linked to (clickable), and a "Not linked to any client" flag for contacts on no client (with an Unlinked filter to find them).
 - Per-company email: a contact on multiple clients can have a client-specific email override; the base email is the default. The client's contact area and emails use the per-company address when set.
@@ -483,6 +489,8 @@ Brittany can see her private Employee work review hours and labor cost at the bo
 
 ## My Week (owner + staff)
 
+- On narrow screens, the work rows fit the page. The owner’s Everyone’s week table has its own scrollable Team work table area that can be reached by keyboard. The first column keeps enough space for each person’s name.
+
 Sidebar: **My Week** (under Operations for the owner; after Delayed for the team). Each person's OWN plan for the week, so the clients at the bottom of the list are not left until the end of the month. It is a planning page only: it never changes a due date, never assigns or completes anything and does not track hours.
 
 - **What is listed:** every client you have open work for that is due THIS WEEK (on or before the week's Sunday, so a Saturday or Sunday due date counts as this week) or overdue (your checklists that are not finished, skipped or deleted, plus a checklist where an open step is assigned to you by name). One row per client with its tasks under it: the task (click to open the checklist), its due date ("Overdue, was due ...", "Due this week, ..." or "Due ..."; the date is the soonest of the checklist's due date and any open step's, the way the Board dates it), its step when it is one step of a case, and how many steps are done. Inactive clients are left out.
@@ -509,6 +517,8 @@ Sidebar: **My Week** (under Operations for the owner; after Delayed for the team
 - "Show upcoming" toggle: overlays projected future recurring instances (within the Report period) as faded, dashed, non-interactive bars marked "Upcoming" - a read-only preview that creates nothing.
 
 ## Invoices (owner only)
+
+- Reimbursement add and edit fields stack when their card is narrow, including recurring coverage dates.
 
 > **The monthly run is live.** At the top of the Invoices page: pick a month, press **Generate**, and the app builds one numbered draft invoice per client with something to bill - lines, a due date, any prior-month adjustment carried forward, and out-of-scope flags.
 >

@@ -171,7 +171,7 @@ function CoverageFields({
               invoice from here gets that cycle&rsquo;s dates put in for you.
             </span>
           </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="reimbursement-coverage-fields">
             <label className="field">
               <span>First covered period starts</span>
               <input
@@ -406,7 +406,7 @@ export function RecurringReimbursementsCard({
     'Expenses that bill on a schedule (software subscriptions, annual filings, etc.). Each one auto-populates the invoice for every matching period — no need to re-enter it each month.'
 
   return (
-    <section className={bare ? 'reimbursements-body' : 'panel'} aria-label="Recurring reimbursements">
+    <section className={bare ? 'reimbursements-body reimbursement-card' : 'panel reimbursement-card'} aria-label="Recurring reimbursements">
       {bare ? (
         <div className="reimbursements-bare-head">
           <p className="muted-text" style={{ margin: 0 }}>
@@ -442,11 +442,8 @@ export function RecurringReimbursementsCard({
             editingId === entry.id ? (
               <li
                 key={entry.id}
+                className="reimbursement-fields recurring-reimbursement-fields"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 120px 140px 140px auto',
-                  gap: 8,
-                  alignItems: 'end',
                   paddingBottom: 8,
                   borderBottom: '1px solid var(--border-subtle, #eee)',
                 }}
@@ -534,6 +531,7 @@ export function RecurringReimbursementsCard({
             ) : (
               <li
                 key={entry.id}
+                className="reimbursement-row"
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -623,11 +621,8 @@ export function RecurringReimbursementsCard({
       {ownerMode ? (
         <form
           onSubmit={handleAdd}
+          className="reimbursement-fields recurring-reimbursement-fields"
           style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 120px 140px 140px auto',
-            gap: 8,
-            alignItems: 'end',
             marginTop: 16,
           }}
         >

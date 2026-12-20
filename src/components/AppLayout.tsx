@@ -28,6 +28,7 @@ import { TopbarTimer } from './TopbarTimer'
 import { navItems, navSections, type NavItem } from './navItems'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import './AppLayoutNavigation.css'
+import './ResponsiveWorkControls.css'
 
 // Who the user should contact when the app can't save. Surfaced in the big
 // red "not connected" alarm so Brittany knows exactly who to reach out to

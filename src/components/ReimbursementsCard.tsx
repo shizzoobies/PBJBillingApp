@@ -158,7 +158,7 @@ export function ReimbursementsCard({
   const canEdit = ownerMode
 
   return (
-    <section className={bare ? 'reimbursements-body' : 'panel'} aria-label="Client reimbursements">
+    <section className={bare ? 'reimbursements-body reimbursement-card' : 'panel reimbursement-card'} aria-label="Client reimbursements">
       {bare ? (
         <div className="reimbursements-bare-head">
           <p className="muted-text" style={{ margin: 0 }}>
@@ -206,11 +206,8 @@ export function ReimbursementsCard({
             editingId === entry.id ? (
               <li
                 key={entry.id}
+                className="reimbursement-fields"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: '140px 1fr 120px auto',
-                  gap: 8,
-                  alignItems: 'end',
                   paddingBottom: 8,
                   borderBottom: '1px solid var(--border-subtle, #eee)',
                 }}
@@ -277,6 +274,7 @@ export function ReimbursementsCard({
             ) : (
               <li
                 key={entry.id}
+                className="reimbursement-row"
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -332,11 +330,8 @@ export function ReimbursementsCard({
       {canEdit ? (
         <form
           onSubmit={handleAdd}
+          className="reimbursement-fields"
           style={{
-            display: 'grid',
-            gridTemplateColumns: '140px 1fr 120px auto',
-            gap: 8,
-            alignItems: 'end',
             marginTop: 16,
           }}
         >

@@ -366,6 +366,7 @@ function ContactLibrary({
   return (
     <>
       <CollapsibleSection
+        id="contacts-directory"
         kicker="Directory"
         title="Contacts"
         lockable

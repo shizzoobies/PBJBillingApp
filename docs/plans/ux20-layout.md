@@ -7,3 +7,7 @@ Use the existing mobile breakpoint to exclude closed navigation from interaction
 ## 05. Timer dialog
 
 Convert the header timer to a native modal dialog, focus the client picker immediately, and return focus to the header timer when dismissed. Keep the existing timer state, validation and inputs. Quick Feedback can open over the timer using its existing dialog portal, and dismissing it preserves the draft.
+
+## 06. Phone controls
+
+Constrain reimbursement fields to their card and stack them as their available width decreases. Let contact inputs and action rows wrap, contain the team table on My Week in a named keyboard-accessible scrolling area, and fit the individual work rows, Delayed search and Board columns to the screen. Exercise the owner and staff views on phone, tablet and desktop, including long client names and expanded rows.

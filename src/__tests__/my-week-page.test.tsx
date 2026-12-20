@@ -1462,6 +1462,9 @@ describe('My Week: an owner looks at anyone’s week from her own page', () => {
   it('opens on her own week, with a picker and a line per person who has open work', async () => {
     render(page())
     await screen.findByText('My clients this week')
+    const scrollRegion = screen.getByRole('region', { name: 'Team work table' })
+    expect(scrollRegion).toHaveAttribute('tabindex', '0')
+    expect(within(scrollRegion).getByRole('table')).toBeInTheDocument()
     // Her own week is asked for without naming anyone.
     expect(mockFetch).toHaveBeenCalledWith(WEEK, null, expect.anything())
     expect(screen.getByLabelText('Whose week')).toHaveValue(OWNER)
