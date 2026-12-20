@@ -254,7 +254,10 @@ function StartTimerModal({
       }}
     >
         <div className="modal-body">
-          <h2 className="modal-title">Start a timer</h2>
+          <div className="timer-title-row">
+            <h2 className="modal-title">Start a timer</h2>
+            <span className="timer-feedback-slot" />
+          </div>
           <p className="modal-intro">
             The clock starts now and keeps running in the bar while you work, wherever you
             go in the app.

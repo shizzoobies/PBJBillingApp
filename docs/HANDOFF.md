@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-20. Client Review is local for Alex to check.** Reopened `featreq-2cc00e30` is on `codex/pbj-client-comparison` from `8d7f32ed`. Alex approved the [local plan](plans/client-review-comparison.md) and one local private table only. From an eligible owner’s Dashboard or Clients > Scope, compare the original to current work, save versions and then complete the annual review separately. No proposal, billing update or message. Ask Brittany how a price increase letter should use these changes before considering auto-fill. Counts remain manual. QuickBooks is outside this branch. No production changes, tracker edits, push or voice sync. Production schema and release need separate approval. See section 5 for local evidence and the app-wide UX report.
+**2026-12-20. Client Review is live.** Alex approved the private production history table, each of the 13 individual usability releases and their voice updates. `featreq-2cc00e30` shipped at `f77e2782`. Use Dashboard or Clients > Scope, compare the original against current work, save versions and complete the annual review separately. Counts are manual. Letter auto-fill awaits Brittany. Keep QuickBooks local. See the December 20 release entry in section 5 and the per-release receipts for deployment status. For voice knowledge updates use the verified PBJ-only document process below, never the ambient credentials.
 
 **2026-12-16. Letters is live and Shipped.** `featreq-28258f9e` deployed at `c5bc823` with Alex’s approval. See [Letters signature review](plans/letters-signature-review-2026-12.md) and section 5. QuickBooks remains local. The separate ElevenLabs knowledge refresh is awaiting Alex’s approval.
 
@@ -1916,6 +1916,14 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-20. Client Review and individual usability releases
+
+- The [Client Review comparison](plans/client-review-comparison.md) is on production with the ten-column private history table. The rollout, signed-out denials and delivered assets were checked. The Updates ticket is Shipped with a request for feedback on Letters. Neither saved comparisons nor review completion send letters, change rates or create proposals.
+- [Alerts and Invoice Recap](plans/ux20-alerts.md) shipped individually. The report now hides an old month during a failed switch and offers Retry. Phone notifications fit the screen. Failed notification reads have their own state, including keyboard focus on retry.
+- Release sequence after those changes, one independently verified build per item. [Navigation, timer, phone controls and client profile](plans/ux20-layout.md), [staff requests, checklist tabs and timesheet navigation](plans/ux20-staff.md), [invoice tools](plans/ux20-billing-and-tools.md), [report guidance](plans/ux20-staff.md) and [phone feedback and assistant tools](plans/ux20-billing-and-tools.md). Existing permissions, payment behavior and time calculations remain in place.
+- Confirm each rollout before treating it as live. The private local release report is in `D:/PBJ Accounting Work/dec20-ship/release-review.html`. Each receipt requires npm verification, a successful cf-deploy run, live matching health, authenticated rollout history, verified JS and CSS, private-route denials, synthetic Chrome interactions at 360, 768 and 1280 pixels, and the matching PBJ knowledge update. Historical Cloudflare logs returned 403. Screenshots use local fictional records and production files. Do not publish the working folder.
+- Voice safety. The default provisioner accepts ambient credentials and can modify same-named tools in a different workspace. Do not use it for these releases. The local `dec20-ship/pbj-documents.mjs` helper loads PBJ project credentials only and checks the exact agent, current main, live commit and exclusive document dependencies. For these manifest-only updates, replace only the two PBJ knowledge documents, verify the agent settings and all tool bindings remain unchanged, then remove only the previous pair once detached. Keep credential incident follow-up private with Alex. Never paste credentials or provider payloads into the repo.
 
 ### 2026-12-20. Local Client Review and experience audit
 

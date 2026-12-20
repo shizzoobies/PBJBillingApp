@@ -28,21 +28,13 @@ function pageContext(path: string) {
 
 type Draft = ReturnType<typeof pageContext> & { capture: Promise<Shot | null> }
 
-export function QuickFeedback() {
+export function QuickFeedback({ tools }: { tools?: HTMLElement | null } = {}) {
   const { sessionUser } = useAppContext()
   const { pathname } = useLocation()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [thanks, setThanks] = useState(false)
   const [overlay, setOverlay] = useState<Element | null>(null)
-  const [compact, setCompact] = useState(() => window.matchMedia?.('(max-width: 760px)').matches ?? false)
   const trigger = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    const media = window.matchMedia?.('(max-width: 760px)')
-    function resize() { setCompact(media.matches) }
-    media?.addEventListener('change', resize)
-    return () => media?.removeEventListener('change', resize)
-  }, [])
 
   useEffect(() => {
     // A native modal makes controls outside it inert. Place the camera inside
@@ -76,11 +68,14 @@ export function QuickFeedback() {
     onPointerDown={event => event.stopPropagation()}
     onClick={event => { event.stopPropagation(); open() }}>
     <Camera size={19} aria-hidden="true" />
+    {tools && !overlay ? <span>Feedback</span> : null}
   </button>
-  const host = overlay instanceof HTMLDialogElement ? overlay : document.body
+  const host = overlay instanceof HTMLDialogElement
+    ? overlay.querySelector('.timer-feedback-slot') ?? overlay
+    : overlay ? document.body : tools
   const name = sessionUser.id === 'emp-patrice' ? 'Brittany' : sessionUser.name.trim().split(/\s+/)[0]
   return <>
-    {overlay || compact ? createPortal(camera, host) : camera}
+    {host ? createPortal(camera, host) : camera}
     {draft && createPortal(<FeedbackDialog draft={draft} finish={saved => {
       setDraft(null)
       setThanks(saved)
@@ -90,7 +85,7 @@ export function QuickFeedback() {
       <img src={assistantAvatar} width="58" height="58" alt="" />
       <div><strong>Thanks{name ? `, ${name}` : ''}!</strong><span>I got your update.</span></div>
       <button type="button" aria-label="Dismiss thank you" onClick={() => setThanks(false)}><X size={17} /></button>
-    </div>, host)}
+    </div>, overlay instanceof HTMLDialogElement ? overlay : document.body)}
   </>
 }
 

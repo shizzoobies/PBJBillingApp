@@ -41,6 +41,28 @@ async function open() {
 }
 
 describe('Quick Feedback', () => {
+  it('uses the phone tools row and follows an open timer without duplicating the camera', async () => {
+    const tools = document.createElement('div')
+    const timer = document.createElement('dialog')
+    timer.className = 'start-timer-modal'
+    const slot = document.createElement('span')
+    slot.className = 'timer-feedback-slot'
+    timer.append(slot)
+    document.body.append(tools, timer)
+    try {
+      render(<MemoryRouter><QuickFeedback tools={tools} /></MemoryRouter>)
+      const camera = () => screen.getByRole('button', { name: 'Quick Feedback' })
+      expect(tools).toContainElement(camera())
+      timer.showModal()
+      await waitFor(() => expect(slot).toContainElement(camera()))
+      timer.close()
+      await waitFor(() => expect(tools).toContainElement(camera()))
+    } finally {
+      tools.remove()
+      timer.remove()
+    }
+  })
+
   it('masks credential panels and payment URLs in the cloned document', () => {
     const copy = document.implementation.createHTMLDocument()
     copy.body.innerHTML = '<section data-feedback-private><code>backup</code></section><input type="password"><input readonly value="https://example.invalid/pay">'

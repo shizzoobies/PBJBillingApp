@@ -880,7 +880,7 @@ Use the categories at the top of Settings to open Client defaults, Proposals, Fi
 
 ## Updates (owner only)
 
-For Quick Feedback, click the camera by the notification bell or the floating camera on small screens and open forms. It captures the visible app into a local draft. Choose Feature, Bug or Improvement, write a note, then Submit update to add a New ticket. The first line becomes part of the title. Page name, time, browser and window size are included. Other owners can see the request. Staff preview does not expose Quick Feedback.
+For Quick Feedback, click the camera by the notification bell. On phones, Feedback and Assistant share a row above the work. In Start a timer, use the camera beside the heading. Other open forms can show a floating camera. It captures the visible app into a local draft. Choose Feature, Bug or Improvement, write a note, then Submit update to add a New ticket. The first line becomes part of the title. Page name, time, browser and window size are included. Other owners can see the request. Staff preview does not expose Quick Feedback.
 
 Use Arrow, Circle or Black out, then drag over the preview. With the keyboard, focus the image, move with arrow keys and press Enter at each end. Undo removes the latest mark. Check the preview for private details. Remove screenshot to send notes alone or add another image. If an embedded document is missing, attach a manual screenshot instead. Only the flattened image uploads. If the update saves but the image fails, Retry screenshot attaches it to the existing ticket. A cartoon thank-you confirms success. Your original page stays open.
 

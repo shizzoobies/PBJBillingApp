@@ -1,0 +1,74 @@
+/* The page scrolls under one compact row after the tall phone header
+   has scrolled away. Both controls take up space in the layout. */
+.owner-phone-tools {
+  position: sticky;
+  top: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 5px 0;
+  border-block: 1px solid var(--line);
+  background: var(--soft);
+}
+
+.owner-phone-tools .qf-camera,
+.owner-phone-tools .assistant-fab {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  gap: 7px;
+  justify-content: center;
+  align-items: center;
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: .9rem;
+  font-weight: 700;
+}
+
+.owner-phone-tools .assistant-fab-avatar { width: 30px; height: 30px; border-radius: 50%; }
+.owner-phone-tools .assistant-fab:hover { transform: none; }
+.owner-phone-tools .qf-camera { color: var(--plum); }
+.owner-phone-tools button:focus-visible, .timer-feedback-slot button:focus-visible {
+  outline: 3px solid var(--berry);
+  outline-offset: 2px;
+}
+
+.timer-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.timer-feedback-slot:empty { display: none; }
+dialog.start-timer-modal .timer-feedback-slot .qf-camera.floating {
+  position: static;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  box-shadow: none;
+}
+
+@media screen and (max-width: 760px) {
+  html:has(.owner-phone-tools) { scroll-padding-top: 68px; }
+  .workspace:has(.owner-phone-tools) { --topbar-h: 56px; }
+  .app-shell:has(.owner-phone-tools) .assistant-panel {
+    bottom: 0;
+    max-height: min(75dvh, 570px);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (max-height: 480px), (max-width: 330px) {
+  .owner-phone-tools { position: static; }
+}
+
+@media print { .owner-phone-tools, .timer-feedback-slot { display: none; } }

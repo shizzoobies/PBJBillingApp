@@ -23,6 +23,7 @@ import { AssistantPanel } from './AssistantPanel'
 import { DesktopAppButton } from './DesktopAppButton'
 import { NotificationBell } from './NotificationBell'
 import { QuickFeedback } from './QuickFeedback'
+import './OwnerPhoneTools.css'
 import { SummaryItem } from './SummaryItem'
 import './staff-workspace-summary.css'
 import { TopbarTimer } from './TopbarTimer'
@@ -54,6 +55,15 @@ export function AppLayout() {
     syncMessage,
     firmSettings,
   } = useAppContext()
+
+  const [phoneTools, setPhoneTools] = useState<HTMLDivElement | null>(null)
+  const [smallScreen, setSmallScreen] = useState(() => window.matchMedia?.('(max-width: 760px)').matches ?? false)
+  useEffect(() => {
+    const media = window.matchMedia?.('(max-width: 760px)')
+    function resize() { setSmallScreen(media.matches) }
+    media?.addEventListener('change', resize)
+    return () => media?.removeEventListener('change', resize)
+  }, [])
 
   const firmName = firmSettings?.name || 'PB&J Strategic Accounting'
   useDocumentTitle(firmName)
@@ -328,7 +338,7 @@ export function AppLayout() {
               />
             </label>
             <DesktopAppButton />
-            {ownerMode && !previewMode ? <QuickFeedback key={sessionUser.id} /> : null}
+            {ownerMode && !previewMode ? <QuickFeedback key={sessionUser.id} tools={phoneTools} /> : null}
             <NotificationBell />
             <div className="account-pill" aria-label="Current account">
               <strong>{sessionUser.name}</strong>
@@ -339,6 +349,10 @@ export function AppLayout() {
             </button>
           </div>
         </header>
+
+        {ownerMode && !previewMode && smallScreen ? (
+          <div ref={setPhoneTools} className="owner-phone-tools" role="group" aria-label="Feedback and assistant" />
+        ) : null}
 
         {showSummaryStrip ? (
           <details className="staff-workspace-summary" key={location.pathname}>
@@ -374,7 +388,7 @@ export function AppLayout() {
           ConversationProvider scopes the ElevenLabs voice session to it. */}
       {ownerMode ? (
         <ConversationProvider>
-          <AssistantPanel />
+          <AssistantPanel tools={phoneTools} />
         </ConversationProvider>
       ) : null}
     </div>

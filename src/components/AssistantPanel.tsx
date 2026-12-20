@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useConversation } from '@elevenlabs/react'
 import { FileText, Lightbulb, Mic, PhoneOff, Send, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -56,7 +57,7 @@ const GREETING =
  * owner across devices. Replies stream in. Feature-request drafts and action
  * proposals render as confirmation cards that only act when the owner clicks.
  */
-export function AssistantPanel() {
+export function AssistantPanel({ tools }: { tools?: HTMLElement | null } = {}) {
   const [open, setOpen] = useState(false)
   const [thread, setThread] = useState<ThreadEntry[]>([])
   const [input, setInput] = useState('')
@@ -430,17 +431,21 @@ export function AssistantPanel() {
     }
   }
 
+  const launcher = (
+    <button
+      type="button"
+      className="assistant-fab"
+      aria-label={open ? 'Close assistant' : 'Open assistant'}
+      aria-expanded={open}
+      onClick={() => setOpen((current) => !current)}
+    >
+      <img src={assistantAvatar} alt="" className="assistant-fab-avatar" />
+      {tools ? <span>Assistant</span> : null}
+    </button>
+  )
   return (
     <>
-      <button
-        type="button"
-        className="assistant-fab"
-        aria-label={open ? 'Close assistant' : 'Open assistant'}
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <img src={assistantAvatar} alt="" className="assistant-fab-avatar" />
-      </button>
+      {tools ? createPortal(launcher, tools) : launcher}
       {open ? (
         <section className="assistant-panel" aria-label="AI assistant">
           <header className="assistant-panel-header">
