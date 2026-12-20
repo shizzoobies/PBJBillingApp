@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { canLeaveScope, useScopePending } from '../lib/scopeNavigation'
 import { useAppContext } from '../AppContext'
 import {
   formatDecimalHours,
@@ -75,7 +76,9 @@ export function AppLayout() {
   }, [isSyncAlarm, dataSyncState])
   const inSyncGrace = isSyncAlarm && !syncAlarmVisible
   const displayedSyncState = inSyncGrace ? 'saving' : dataSyncState
-  const displayedSyncMessage = inSyncGrace ? 'Saving…' : syncMessage
+  const scopePending = useScopePending()
+  const displayedSyncMessage = inSyncGrace ? 'Saving…'
+    : scopePending && dataSyncState === 'synced' ? 'Unsaved scope edits' : syncMessage
 
   // Mobile nav drawer. Closed via the backdrop, the Escape-free X-less
   // pattern of tapping any nav link, or toggling the hamburger again.
@@ -225,7 +228,7 @@ export function AppLayout() {
           </button>
           <div className="topbar-heading">
             <p className="eyeline">{firmName}</p>
-            <p className={`sync-banner sync-${displayedSyncState}`}>{displayedSyncMessage}</p>
+            <p className={`sync-banner sync-${scopePending && displayedSyncState === 'synced' ? 'saving' : displayedSyncState}`}>{displayedSyncMessage}</p>
           </div>
           <div className="topbar-actions">
             {/* First in the bar because it is the only control here that is
@@ -254,7 +257,7 @@ export function AppLayout() {
               <strong>{sessionUser.name}</strong>
               <span>{sessionUser.staffRole}</span>
             </div>
-            <button className="logout-button" onClick={handleLogout} type="button">
+            <button className="logout-button" onClick={() => { if (canLeaveScope('/login')) void handleLogout() }} type="button">
               Log out
             </button>
           </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
+import { canLeaveScope } from '../lib/scopeNavigation'
 import { useNavigate } from 'react-router-dom'
 import {
   fetchNotifications,
@@ -120,6 +121,7 @@ export function NotificationBell() {
   }, [open])
 
   const handleRowClick = async (entry: NotificationEntry) => {
+    if (entry.link && !canLeaveScope(entry.link)) return
     setOpen(false)
     if (!entry.readAt) {
       try {
@@ -203,6 +205,7 @@ export function NotificationBell() {
             <button
               className="link-button"
               onClick={() => {
+                if (!canLeaveScope('/notifications#email-prefs')) return
                 setOpen(false)
                 navigate('/notifications#email-prefs')
               }}
@@ -213,6 +216,7 @@ export function NotificationBell() {
             <button
               className="link-button"
               onClick={() => {
+                if (!canLeaveScope('/notifications')) return
                 setOpen(false)
                 navigate('/notifications')
               }}

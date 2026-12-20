@@ -136,6 +136,35 @@ describe('private client review record', () => {
     expect(calls[1]).toEqual(calls[0])
   })
 
+  it('holds completion until the comparison, private note and start date are settled', async () => {
+    const { rerender } = render(<ClientReviewRecord clientId="client-1" comparisonPending />)
+    const complete = await screen.findByRole('button', { name: 'Reviewed' })
+    expect(complete).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Review with a note' })).toBeDisabled()
+    rerender(<ClientReviewRecord clientId="client-1" />)
+    expect(complete).toBeEnabled()
+    const note = screen.getByLabelText('Private review note')
+    fireEvent.change(note, { target: { value: 'Check amounts' } })
+    expect(complete).toBeDisabled()
+    fireEvent.change(note, { target: { value: '' } })
+    expect(complete).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Service start date'), { target: { value: '2025-01-01' } })
+    expect(complete).toBeDisabled()
+    expect(saveClientScopeReview).not.toHaveBeenCalled()
+  })
+
+  it('preserves a canceled completion note and prevents accidentally bypassing it', async () => {
+    render(<ClientReviewRecord clientId="client-1" />)
+    const open = await screen.findByRole('button', { name: 'Review with a note' })
+    fireEvent.click(open)
+    fireEvent.change(screen.getByLabelText('Completion note (optional)'), { target: { value: 'Check fees.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Reviewed' })).toBeDisabled()
+    fireEvent.click(open)
+    expect(screen.getByLabelText('Completion note (optional)')).toHaveValue('Check fees.')
+    expect(saveClientScopeReview).not.toHaveBeenCalled()
+  })
+
   it('marks the due year Reviewed in one click and shows the dated history', async () => {
     vi.mocked(saveClientScopeReview).mockResolvedValueOnce(review({ dueYear: null, history: [{
       id: 'complete-2026', kind: 'complete', serviceStart: null, year: 2026, note: '',

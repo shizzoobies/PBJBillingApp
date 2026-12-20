@@ -47,7 +47,7 @@ export function AnnualScopeReminders() {
           {roster.reviews.length ? (
             <ul>
               {roster.reviews.map(({ clientId, name, year }) => (
-                <li key={clientId}><Link to={clientReviewLink(clientId)}>{name}</Link> · {year} review due</li>
+                <li key={clientId}><Link to={`/clients/${encodeURIComponent(clientId)}?tab=scope#client-scope-comparison`}>{name}</Link> · {year} review due</li>
               ))}
             </ul>
           ) : (

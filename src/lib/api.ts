@@ -1,4 +1,5 @@
-﻿import {
+﻿import type { ComparisonInput, SavedComparison } from './scopeComparisons'
+import {
   ApiError,
   type ActivityEntry,
   type AppData,
@@ -1160,6 +1161,17 @@ export async function listProposalsRequest(clientId?: string): Promise<Proposal[
     'Failed to load proposals',
   )
   return Array.isArray(body.proposals) ? body.proposals : []
+}
+
+export async function clientComparisons(id: string, input?: ComparisonInput) {
+  const path = `/api/clients/${encodeURIComponent(id)}/scope-comparisons`
+  const result = await proposalRequest<{ comparisons: SavedComparison[] }>(
+    path, input ? proposalJson('POST', input) : {}, input ? 'Could not save this comparison.' : 'Could not load comparisons.',
+  )
+  if (!Array.isArray(result.comparisons) || result.comparisons.some(row => row.clientId !== id)) {
+    throw new Error('Could not verify the saved comparisons for this client.')
+  }
+  return result.comparisons
 }
 
 export type ClientScopeBaseline = {

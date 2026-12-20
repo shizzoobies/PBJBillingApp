@@ -1,13 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanProposalProspect } from '../../lib/proposal-pricing.js'
+import { originalSide, compareServices, feeTotal } from '../lib/scopeComparisons'
+import { cleanProposalProspect, defaultProposalPricing } from '../../lib/proposal-pricing.js'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
-import { createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest,
+import { clientComparisons, fetchFirmSettings, createProposalRequest, getProposalRequest, listEngagementsRequest, listProposalsRequest,
   getClientScopeBaselineRequest, saveClientScopeBaselineRequest, startClientRequoteRequest } from '../lib/api'
 import type { Client, Engagement, Proposal, SubscriptionPlan } from '../lib/types'
 
 vi.mock('../lib/api', () => ({
+  clientComparisons: vi.fn(),
+  fetchFirmSettings: vi.fn(),
   getClientScopeBaselineRequest: vi.fn(),
   saveClientScopeBaselineRequest: vi.fn(),
   startClientRequoteRequest: vi.fn(),
@@ -47,6 +50,9 @@ function openScope(currentClient: Client = client) {
 describe('client scope history', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(fetchFirmSettings).mockResolvedValue({} as Awaited<ReturnType<typeof fetchFirmSettings>>)
+    vi.mocked(clientComparisons).mockImplementation(async (clientId, input) =>
+      input ? [{ ...input, clientId, actorId: 'owner', createdAt: '2026-12-20' }] : [])
     vi.mocked(getClientScopeBaselineRequest).mockResolvedValue(null)
     vi.mocked(listProposalsRequest).mockResolvedValue([])
     vi.mocked(listEngagementsRequest).mockResolvedValue([])
@@ -54,7 +60,7 @@ describe('client scope history', () => {
 
   it('shows current settings even when this client has no linked evidence', async () => {
     openScope()
-    expect(screen.getByRole('heading', { name: 'Scope and requote for Example Studio' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Scope review for Example Studio' })).toBeVisible()
     expect(screen.getByText('Monthly bookkeeping')).toBeVisible()
     expect(screen.getByText('$275.00 monthly')).toBeVisible()
     expect(screen.getByText('Net 15')).toBeVisible()
@@ -177,32 +183,128 @@ describe('client scope history', () => {
     expect(screen.getByText(/Bill Pay Basic · Software · No charge/)).toBeVisible()
   })
 
-  it('enters a legacy original even with a later accepted proposal and starts a draft from its stable source', async () => {
-    const row = { serviceId: 'scope:1', name: 'Books', group: 'Monthly' as const, cadence: null, amount: 125, flag: null, tier: null }
-    const baseline = { id: 'original-id', proposalDate: null, recordedAt: '2026-12-02', lines: [row] }
-    vi.mocked(listProposalsRequest).mockResolvedValue([proposal({ id: 'later', status: 'accepted', acceptedAt: '2025-01-01' })])
-    vi.mocked(saveClientScopeBaselineRequest).mockResolvedValue(baseline)
-    vi.mocked(startClientRequoteRequest).mockResolvedValue(proposal({}))
+  it('requires an agreed frequency and never treats a unit price as an agreed total', async () => {
+    const accepted = proposal({ status: 'accepted', acceptedAt: '2025-01-01T01:00:00Z',
+      selections: [{ serviceId: 'old-form', quantity: 3, flatAmount: 50 }] })
+    const side = originalSide(client, null, accepted)
+    expect(side.date).toBe('2024-12-31')
+    expect(side.lines[0]).toMatchObject({ amount: null, frequency: '' })
+    vi.mocked(listProposalsRequest).mockResolvedValue([accepted])
     openScope()
-    fireEvent.click(await screen.findByRole('button', { name: 'Enter an earlier original proposal' }))
-    fireEvent.change(screen.getByLabelText('Service name'), { target: { value: 'Books' } })
-    fireEvent.change(screen.getByLabelText('Fee amount'), { target: { value: '125' } })
-    fireEvent.submit(screen.getByRole('button', { name: 'Save original proposal' }).closest('form')!)
-    expect(await screen.findByRole('heading', { name: 'Manually entered original proposal' })).toBeVisible()
-    expect(saveClientScopeBaselineRequest).toHaveBeenCalledWith(client.id, { proposalDate: null,
-      lines: [{ name: 'Books', amount: 125, group: 'Monthly', cadence: null }] })
-    const changes = screen.getByRole('heading', { name: 'Other recorded scope decisions' }).closest('section')!
-    expect(within(changes).getByRole('link', { name: 'Accepted proposal' })).toHaveAttribute('href', '/proposals/later')
-    fireEvent.click(screen.getByRole('button', { name: 'Start a draft requote' }))
-    expect(startClientRequoteRequest).toHaveBeenCalledWith(client.id, baseline.id, expect.any(String))
-    expect(await screen.findByRole('heading', { name: 'Draft editor' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start comparison' }))
+    expect(screen.getByLabelText('Fee type')).toBeInvalid()
+    expect(screen.getByLabelText('Original fee for old-form')).toHaveValue(null)
   })
 
-  it('starts a draft linked to the current client', async () => {
-    vi.mocked(createProposalRequest).mockResolvedValue(proposal({}))
+  it('shows a catalog tier switch as one change and keeps unknown fees out of totals', () => {
+    const { services } = defaultProposalPricing()
+    const choices = services.filter(s => s.group === 'Monthly' && s.name === 'Monthly transactions')
+    expect(choices.length).toBeGreaterThan(1)
+    const makeSide = (serviceId: string, quantity: number) => ({
+      ...originalSide(client), selections: [{ serviceId, quantity }],
+      lines: [{ serviceId, name: 'Books (' + (serviceId === choices[0].id ? 'Basic' : 'Classes') + ')', frequency: 'Monthly' as const, amount: 0 }],
+    })
+    const a = makeSide(choices[0].id, 1)
+    const b = makeSide(choices[1].id, 1)
+    expect(compareServices(a, b).map(r => r.status)).toEqual(['Changed'])
+    expect(compareServices(a, makeSide(choices[0].id, 2))[0].status).toBe('Changed')
+    expect(compareServices(a, a)[0].status).toBe('Unchanged')
+    expect(feeTotal(a.lines, 'Monthly')).toBe(0)
+    expect(feeTotal([...a.lines, { ...b.lines[0], amount: null }], 'Monthly')).toBeNull()
+  })
+
+  it('uses catalog estimates on the first copy without carrying a historical override', async () => {
+    const serviceId = 'monthly-monthly-transactions-basic'
+    const accepted = proposal({ status: 'accepted', acceptedAt: '2025-01-01',
+      selections: [{ serviceId, override: 40.96 }] })
+    vi.mocked(listProposalsRequest).mockResolvedValue([accepted])
     openScope()
-    fireEvent.click(await screen.findByRole('button', { name: 'Start a blank proposal' }))
-    expect(createProposalRequest).toHaveBeenCalledWith({ clientId: client.id, prospect: { company: client.name } })
-    expect(await screen.findByRole('heading', { name: 'Draft editor' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start comparison' }))
+    fireEvent.change(screen.getByLabelText('Fee type'), { target: { value: 'Monthly' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter current work' }))
+    fireEvent.change(screen.getByLabelText('Current monthly transactions'), { target: { value: '200' } })
+    expect(screen.getByLabelText(/Override for/)).toHaveValue(null)
+    fireEvent.click(screen.getByRole('button', { name: 'Compare changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save comparison' }))
+    await screen.findByRole('button', { name: 'Update comparison' })
+    const input = vi.mocked(clientComparisons).mock.calls.at(-1)?.[1]
+    expect(input?.original.selections[0].override).toBe(40.96)
+    expect(input?.current.lines[0].amount).toBeGreaterThan(40.96)
+  })
+
+  it('adds missing counts to a copy of a legacy original without changing its source', async () => {
+    const line = { serviceId: 'scope:1', name: 'Books', group: 'Monthly' as const, cadence: null, amount: 40.96, flag: null, tier: null }
+    const baseline = { id: 'original-id', proposalDate: null, recordedAt: '2026-12-02', lines: [line] }
+    vi.mocked(getClientScopeBaselineRequest).mockResolvedValue(baseline)
+    vi.mocked(listProposalsRequest).mockResolvedValue([proposal({ id: 'later', status: 'accepted', acceptedAt: '2025-01-01' })])
+    openScope()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start comparison' }))
+    expect(screen.getByLabelText('Service name')).toHaveValue('Books')
+    fireEvent.change(screen.getByLabelText('Original monthly transactions'), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter current work' }))
+    expect(screen.getByLabelText('Current monthly transactions')).toHaveValue(null)
+    fireEvent.change(screen.getByLabelText('Current monthly transactions'), { target: { value: '140' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Compare changes' }))
+    expect(screen.getByText('+40%')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Save comparison' }))
+    expect(await screen.findByRole('button', { name: 'Update comparison' })).toBeVisible()
+    expect(clientComparisons).toHaveBeenLastCalledWith(client.id, expect.objectContaining({
+      previousId: null, sourceId: baseline.id,
+      original: expect.objectContaining({ inputs: { transactions: 100 } }),
+      current: expect.objectContaining({ inputs: { transactions: 140 } }),
+    }))
+    expect(saveClientScopeBaselineRequest).not.toHaveBeenCalled()
+    expect(startClientRequoteRequest).not.toHaveBeenCalled()
+    expect(createProposalRequest).not.toHaveBeenCalled()
+    expect(screen.queryByText('Draft editor')).toBeNull()
+  })
+
+  it('retains the manual original and retries the same version after an unconfirmed save', async () => {
+    openScope()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start comparison' }))
+    fireEvent.change(screen.getByLabelText('Original monthly transactions'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter current work' }))
+    fireEvent.change(screen.getByLabelText('Current monthly transactions'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Compare changes' }))
+    expect(screen.getByText('+12')).toBeVisible()
+    expect(screen.queryByText(/Infinity|NaN/)).toBeNull()
+    vi.mocked(clientComparisons).mockRejectedValueOnce(new Error('timeout'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save comparison' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Save could not be confirmed')
+    const prior = vi.mocked(clientComparisons).mock.lastCall?.[1]
+    fireEvent.click(screen.getByRole('button', { name: 'Save comparison' }))
+    await screen.findByRole('button', { name: 'Update comparison' })
+    expect(clientComparisons).toHaveBeenLastCalledWith(client.id, prior)
+    expect(prior?.sourceId).toBeNull()
+    expect(prior?.original.inputs.transactions).toBe(0)
+    expect(createProposalRequest).not.toHaveBeenCalled()
+  })
+
+  it('selects the confirmed version when a retry also returns a newer save', async () => {
+    openScope()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start comparison' }))
+    fireEvent.change(screen.getByLabelText('Original monthly transactions'), { target: { value: '40' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enter current work' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Compare changes' }))
+    vi.mocked(clientComparisons).mockImplementationOnce(async (clientId, input) => {
+      const mine = { ...input!, clientId, actorId: 'owner', createdAt: '2026-12-20', note: 'My saved version' }
+      return [{ ...mine, id: 'newer', previousId: mine.id, note: 'Another owner' }, mine]
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save comparison' }))
+    expect(await screen.findByText('My saved version')).toBeVisible()
+    expect(screen.getByText(/newer version also exists/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Update comparison' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Saved versions'), { target: { value: 'newer' } })
+    expect(screen.getByText('Another owner')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Update comparison' })).toBeVisible()
+  })
+
+  it('shows a saved history error instead of silently offering an empty original', async () => {
+    vi.mocked(clientComparisons).mockRejectedValueOnce(new Error('offline'))
+    openScope()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the saved comparisons')
+    expect(screen.queryByRole('button', { name: 'Start comparison' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry comparison' }))
+    expect(await screen.findByRole('button', { name: 'Start comparison' })).toBeEnabled()
   })
 })

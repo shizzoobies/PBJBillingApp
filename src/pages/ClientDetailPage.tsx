@@ -16,6 +16,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { ClientEngagementsCard } from '../components/ClientEngagementsCard'
 import { canLogEmployeeReview, isEmployeeReview } from '../../lib/employee-review-time.js'
 import { ClientScopeHistory } from '../components/ClientScopeHistory'
+import { guardScope } from '../lib/scopeNavigation'
 import { ClientReviewRecord } from '../components/ClientReviewRecord'
 import { ClientSignedDocuments } from '../components/ClientSignedDocuments'
 import { useAppContext } from '../AppContext'
@@ -198,6 +199,10 @@ export function ClientNotesSection({ clientId }: { clientId: string }) {
 
 export function ClientDetailPage() {
   const { clientId } = useParams<{ clientId: string }>()
+  return <ClientRecord key={clientId} clientId={clientId} />
+}
+
+function ClientRecord({ clientId }: { clientId?: string }) {
   const navigate = useNavigate()
   const { data, ownerMode, previewMode, sessionUser, updateClient, deleteClient, setClientLifecycle, dataRefreshCount } =
     useAppContext()
@@ -288,6 +293,54 @@ export function ClientDetailPage() {
     hash: location.hash,
     available: tabs.map((tab) => tab.key),
   })
+  const [scopeEditing, setScopeEditing] = useState(false)
+  const [noteEditing, setNoteEditing] = useState(false)
+  const keepScope = scopeEditing || noteEditing
+  const showDocuments = activeSection === 'overview' && location.hash === '#client-section-documents'
+  useEffect(() => {
+    if (showDocuments) document.getElementById('client-section-documents')?.scrollIntoView?.({ block: 'start' })
+    if (activeSection === 'scope' && location.hash === '#client-scope-comparison') {
+      const h = document.getElementById('client-scope-comparison')
+      h?.focus({ preventScroll: true })
+      h?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [showDocuments, activeSection, location.hash, clientId])
+  useEffect(() => {
+    if (!keepScope) return
+    function warn(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = true }
+    const leave = () => window.confirm('Leave this client and discard unsaved scope edits? A save in progress can still finish. Check saved versions before retrying.')
+    // A BrowserRouter handles Back without unloading the page. Stop that
+    // pop before the router sees it and return to its previous history index.
+    const here = window.history.state?.idx
+    function back(event: PopStateEvent) {
+      if (window.location.pathname === location.pathname || leave()) return
+      event.stopImmediatePropagation()
+      if (Number.isInteger(here) && Number.isInteger(event.state?.idx) && here !== event.state.idx) {
+        window.history.go(here - event.state.idx)
+      } else {
+        window.history.pushState({ idx: here }, '', location.pathname + location.search + location.hash)
+      }
+    }
+    function protectDraft(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+      const link = event.target instanceof Element ? event.target.closest('a') : null
+      if (!link?.href || link.target === '_blank' || new URL(link.href).pathname === location.pathname) return
+      if (!leave()) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    const release = guardScope({
+      back, leave: target => new URL(target, window.location.href).pathname === location.pathname || leave(),
+    })
+    window.addEventListener('beforeunload', warn)
+    document.addEventListener('click', protectDraft, true)
+    return () => {
+      release()
+      window.removeEventListener('beforeunload', warn)
+      document.removeEventListener('click', protectDraft, true)
+    }
+  }, [keepScope, location])
   const showHourlyRates = activeSection === 'billing' && location.hash === '#client-section-hourly-rates'
   useEffect(() => {
     if (showHourlyRates) document.getElementById('client-section-hourly-rates')?.focus()
@@ -526,7 +579,7 @@ export function ClientDetailPage() {
       {/* featreq-d4548b2c: the client's signed PDFs, found by going to the client.
           Owner only, like the letters they are (a letter carries the fees). */}
       {ownerMode ? (
-        <CollapsibleSection id="client-section-documents" kicker="Documents" title="Signed documents">
+        <CollapsibleSection id="client-section-documents" kicker="Documents" title="Signed documents" forceExpand={showDocuments}>
           <ClientSignedDocuments clientId={client.id} refreshKey={dataRefreshCount} />
         </CollapsibleSection>
       ) : null}
@@ -687,15 +740,17 @@ export function ClientDetailPage() {
         </div>
       ) : null}
 
-      {activeSection === 'scope' && ownerMode && !previewMode ? (
-        <div className="client-tab-panel" id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
+      {(activeSection === 'scope' || keepScope) && ownerMode && !previewMode ? (
+        <div className="client-tab-panel" hidden={activeSection !== 'scope'} id={CLIENT_SECTION_ANCHORS.scope} role="tabpanel" aria-label="Scope">
+          <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} onEditing={setScopeEditing} />
           {!previewMode && canLogEmployeeReview(sessionUser, sessionUser?.id) ? (
             <p><Link to={`/client-recap?clientId=${encodeURIComponent(client.id)}#employee-work-review`}>View employee work review hours and cost</Link></p>
           ) : null}
-          <ClientScopeHistory key={client.id} client={client} plans={data.plans ?? []} />
           <ClientReviewRecord
             key={`review-${client.id}`}
             clientId={client.id}
+            comparisonPending={scopeEditing}
+            onEditing={setNoteEditing}
             focusHeading={location.hash === `#${CLIENT_SCOPE_REVIEW_ANCHOR}`}
           />
         </div>

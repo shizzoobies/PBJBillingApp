@@ -36,6 +36,15 @@ function pick(label: string, search = '') {
 }
 
 describe('Scope estimate entry', () => {
+  it('clears an imported override when the owner corrects a historical fee', () => {
+    const data = open('Original', { ...blank(), inputs: { transactions: 100 }, selections: [{ serviceId: basic, override: 120 }],
+      lines: [{ serviceId: basic, name: 'Monthly transactions (Basic)', frequency: 'Monthly', amount: 120 }] })
+    fill('Original fee for Monthly Monthly transactions (Basic)', '150')
+    expect(data().lines[0].amount).toBe(150)
+    expect(data().selections[0]).not.toHaveProperty('override')
+    expect(repriceScopeSide(data(), pricing).lines[0].amount).not.toBe(120)
+  })
+
   it('keeps every count, client detail and date editable before blur and distinguishes blank from zero', () => {
     const data = open('Original')
     click('Client details and notes')

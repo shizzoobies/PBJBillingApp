@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-20. Client Review is local for Alex to check.** Reopened `featreq-2cc00e30` is on `codex/pbj-client-comparison` from `8d7f32ed`. Alex approved the [local plan](plans/client-review-comparison.md) and one local private table only. From an eligible owner’s Dashboard or Clients > Scope, compare the original to current work, save versions and then complete the annual review separately. No proposal, billing update or message. Ask Brittany how a price increase letter should use these changes before considering auto-fill. Counts remain manual. QuickBooks is outside this branch. No production changes, tracker edits, push or voice sync. Production schema and release need separate approval. See section 5 for local evidence and the app-wide UX report.
+
 **2026-12-16. Letters is live and Shipped.** `featreq-28258f9e` deployed at `c5bc823` with Alex’s approval. See [Letters signature review](plans/letters-signature-review-2026-12.md) and section 5. QuickBooks remains local. The separate ElevenLabs knowledge refresh is awaiting Alex’s approval.
 
 **2026-12-15. Both recap fixes are live and Shipped.** Invoice Recap was released first at `3a99edb`, then Client Recap at `f69680a`. Alex approved the production billing-history table and both ElevenLabs refreshes. Do not assume or set a first monthly period for the prior conversion. The owner must confirm it. QuickBooks remains separate and local. See [recap plan](plans/recap-corrections-2026-12.md) and section 5. Use `node scripts/prod/tracker-list.mjs --all` to include raw sent requests displayed as New.
@@ -1914,6 +1916,15 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-20. Local Client Review and experience audit
+
+- Brittany wants the quoted work, volume and fees beside the work being done today, without putting year-end re-evaluations in Proposals. The three steps on Scope use the prior entered original, eligible accepted proposal or a manual entry. Original amounts stay fixed. Unknown inputs, zero, unpriced work and changed fees are distinct. Billing settings are shown separately. Prior versions remain accessible and an owner can open Letters manually. No automatic letter creation or sending.
+- Private owner GET and POST under `/api/clients/:id/scope-comparisons` use `client_scope_comparisons` and an independent file store. Both reject previews, stale saves and invalid sources. Retries preserve identity. Storage is separate from the workspace, review completions and signed documents. The previously stored proposal baselines and old drafts are preserved. This is a local build only.
+- Two independent review rounds covered storage, pricing and navigation. Corrections included preserving known zeros and unknowns, using Eastern dates, requiring missing fee types, refreshing current estimates, leaving prior overrides on the original, stable historical tier comparisons and showing the confirmed retry version. Client tabs retain drafts. Explicit navigation warnings cover links, Back, notification and timer shortcuts, amendment creation and logout. Forced session loss can still discard unsaved edits.
+- `npm run verify` passed lint, TypeScript, Vite, 12,568 tests in 532 files and 55 Cloudflare script tests. A disposable PostgreSQL 18.6 drill verified schema initialization twice, source checks, 10 matching retries yielding one version, 1 winner and 11 conflicts on simultaneous competing saves, and identical rows in nine adjacent tables. It did not access production.
+- Chrome used synthetic owners and staff on loopback at 360, 768 and 1280 pixels. Checked Dashboard > Scope, 100 to 165, tab return, saved history, new-client entry, zero to 15, $125 to $143.27, reset, keyboard, leave prompts, blocked preview/staff operations, a simulated 503 retry and a second owner's 409. No unexpected console errors in these flows. No outbound services. Local evidence is under `D:/PBJ Accounting Work/dec20-app-review`. Do not publish that folder or the preview's sign-in harness.
+- Separate UX report at `audit/index.html` in the evidence folder covers 123 owner and staff views of the release baseline at `c5bc8234` and nine supporting screenshots. First investigate stale Invoice Recap rows after a failed month switch, the clipped phone alert menu and failed alerts showing an empty inbox. These are independent findings with no global redesign or live changes authorized.
 
 ### 2026-12-16. Letters release and live verification
 

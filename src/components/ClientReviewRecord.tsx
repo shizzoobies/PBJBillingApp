@@ -17,7 +17,7 @@ function dateLabel(value: string) {
   })
 }
 
-export function ClientReviewRecord({ clientId, focusHeading = false }: { clientId: string; focusHeading?: boolean }) {
+export function ClientReviewRecord({ clientId, focusHeading = false, comparisonPending, onEditing }: { clientId: string; focusHeading?: boolean; comparisonPending?: boolean; onEditing?: (value: boolean) => void }) {
   const [review, setReview] = useState<ClientScopeReview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -117,6 +117,11 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
   const startIsExplicit = review?.history.some((entry) => entry.kind === 'start')
   const dueYear = review?.dueYear ?? null
   const cycleChanged = completionYear !== dueYear
+  const changedStart = startDraft !== null && start !== (review?.serviceStart ?? '')
+  const completionBlocked = changedStart || comparisonPending || Boolean(note.trim())
+  useEffect(() => {
+    onEditing?.(Boolean(changedStart || note.trim() || (completionYear === dueYear && completionNote.trim())))
+  }, [changedStart, note, completionNote, completionYear, dueYear, onEditing])
 
   function openCompletion(year: number) {
     if (completionYear !== year) setCompletionNote('')
@@ -178,10 +183,14 @@ export function ClientReviewRecord({ clientId, focusHeading = false }: { clientI
             {dueYear !== null ? (
               <div className="client-review-form">
                 <p>Annual review for {dueYear} is due.</p>
-                <button type="button" className="primary-action" disabled={disabled} onClick={() => void save({ kind: 'complete', year: dueYear })}>
+                {completionYear === dueYear && completionNote.trim() && <p>Review with a note has a draft. Reopen it to finish or clear your note.</p>}
+                {completionBlocked && <p role="status">Before marking reviewed, {comparisonPending
+                  ? 'save or cancel the comparison.' : changedStart
+                    ? 'save the new service start date or restore the previous date.' : 'save or clear the private note.'}</p>}
+                <button type="button" className="primary-action" disabled={disabled || completionBlocked || Boolean(completionYear === dueYear && completionNote.trim())} onClick={() => void save({ kind: 'complete', year: dueYear })}>
                   Reviewed
                 </button>
-                <button type="button" className="secondary-action" disabled={disabled} onClick={() => openCompletion(dueYear)}>
+                <button type="button" className="secondary-action" disabled={disabled || completionBlocked} onClick={() => openCompletion(dueYear)}>
                   Review with a note
                 </button>
               </div>

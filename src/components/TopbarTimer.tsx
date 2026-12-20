@@ -1,5 +1,6 @@
 import { TimerReset } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { canLeaveScope } from '../lib/scopeNavigation'
 import { useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { buildTimeTaskOptions, resolveTimeTaskChoice } from '../lib/timeTaskOptions'
@@ -71,7 +72,7 @@ export function TopbarTimer() {
       <button
         type="button"
         className="topbar-timer running"
-        onClick={() => navigate('/time')}
+        onClick={() => { if (canLeaveScope('/time')) navigate('/time') }}
         aria-label={`Timer running — ${timerElapsed} on ${label}. Open the Time page to stop and log it.`}
         title="A timer is running. Open the Time page to stop and log it."
       >

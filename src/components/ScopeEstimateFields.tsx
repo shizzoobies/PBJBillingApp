@@ -10,7 +10,7 @@ import { pickerGroups, selectService, updateSelection, withInput, type PickerRow
 import type { ProposalPricing, ProposalProspect, ProposalSelection, ProposalService } from '../lib/types'
 import './ScopeEstimateFields.css'
 
-export type ScopeFee = { serviceId: string; name: string; frequency: ScopeFrequency; amount: number | null }
+export type ScopeFee = { serviceId: string; name: string; frequency: ScopeFrequency | ''; amount: number | null }
 export type ScopeSide = {
   prospect: ProposalProspect
   inputs: Record<string, number>
@@ -251,7 +251,7 @@ export function ScopeEstimateFields({ value, onChange, pricing, side }: Props) {
   }
   function input(key: string, label: string) {
     return <AmountField key={key} label={label} value={value.inputs[key]}
-      step={key === 'transactions' ? '1' : 'any'} placeholder="Unknown"
+      step={key === 'transactions' ? '1' : key === SALES_TAX_AMOUNT_KEY ? '0.01' : 'any'} placeholder="Unknown"
       change={next => update({ ...value, inputs: withInput(value.inputs, key, next) })} />
   }
   return (
@@ -294,9 +294,9 @@ export function ScopeEstimateFields({ value, onChange, pricing, side }: Props) {
           const selections = manual ? updateSelection(value.selections, serviceId, {
             scopeLine: {
               ...manual, name: next.name, amount: next.amount ?? 0,
-              ...(patch.frequency ? scopeFrequencyFields(next.frequency) : {}),
+              ...(patch.frequency ? scopeFrequencyFields(patch.frequency) : {}),
             },
-          }) : value.selections
+          }) : patch.amount !== undefined ? updateSelection(value.selections, serviceId, { override: null }) : value.selections
           onChange({ ...value, lines, selections })
         }
         const estimate = !original && service?.active && !manual
@@ -315,7 +315,7 @@ export function ScopeEstimateFields({ value, onChange, pricing, side }: Props) {
             }}>
             <div className="scope-estimate-heading">
               <strong id={heading}>{manual ? 'Custom service ' + (index + 1) : name}</strong>
-              {!manual && <span className="muted-text">{frequency}{!service?.active ? ' (retired)' : ''}</span>}
+              {!manual && <span className="muted-text">{frequency || 'Confirm fee type'}{!service?.active ? ' (retired)' : ''}</span>}
               <button type="button" className="ghost-action" aria-label={`Remove ${feeLabel}`}
                 onClick={() => remove(index)}>Remove</button>
             </div>
@@ -326,13 +326,16 @@ export function ScopeEstimateFields({ value, onChange, pricing, side }: Props) {
                     <input className="input" required maxLength={240} pattern=".*\S.*" value={name}
                       onChange={event => setLine({ name: event.target.value })} />
                   </label>
-                  <label className="field"><span>Fee type</span>
-                    <select className="input" value={frequency}
-                      onChange={event => setLine({ frequency: event.target.value as ScopeFrequency })}>
-                      {SCOPE_FREQUENCIES.map(choice => <option key={choice}>{choice}</option>)}
-                    </select>
-                  </label>
                 </>
+              )}
+              {(original || manual || !service?.active) && (
+                <label className="field"><span>Fee type</span>
+                  <select className="input" required value={frequency}
+                    onChange={event => setLine({ frequency: event.target.value as ScopeFrequency })}>
+                    {!frequency && <option value="">Choose the agreed frequency</option>}
+                    {SCOPE_FREQUENCIES.map(choice => <option key={choice}>{choice}</option>)}
+                  </select>
+                </label>
               )}
               {row && row.options.length > 1 && (
                 <label className="field"><span>Tier</span>

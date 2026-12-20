@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { canLeaveScope } from '../lib/scopeNavigation'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   createAmendmentRequest,
@@ -158,7 +159,7 @@ export function ClientEngagementsCard({
   }
 
   const start = async () => {
-    if (!letterId) return
+    if (!letterId || !canLeaveScope('/engagements')) return
     setStarting(true)
     setError('')
     try {
