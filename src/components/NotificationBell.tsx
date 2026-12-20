@@ -9,7 +9,8 @@ import {
   markNotificationReadRequest,
 } from '../lib/api'
 import type { NotificationEntry } from '../lib/types'
-import { useAppContext } from '../AppContext'
+import { useAppContext, type AppContextValue } from '../AppContext'
+import { NotificationLoadError } from './NotificationLoadError'
 
 const POLL_INTERVAL_MS = 60_000
 
@@ -28,17 +29,20 @@ function relativeTime(iso: string) {
 }
 
 export function NotificationBell() {
-  const navigate = useNavigate()
-  // `previewUserId` is a dependency of both loads below, not decoration: the
-  // bell stays in the topbar while an owner previews a staffer, and the
-  // notifications endpoints now answer for the PREVIEWED person. Without it
-  // the badge and the list would keep showing the owner's mail under someone
-  // else's name until the next 60-second poll.
   const { dataSyncState, previewUserId } = useAppContext()
+  // Never retain an inbox or badge across preview identities, even if the
+  // first request for the new person fails.
+  return <NotificationBellForUser key={previewUserId ?? 'self'} dataSyncState={dataSyncState} />
+}
+
+function NotificationBellForUser({ dataSyncState }: Pick<AppContextValue, 'dataSyncState'>) {
+  const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [unreadCount, setUnreadCount] = useState(0)
   const [entries, setEntries] = useState<NotificationEntry[]>([])
-  const [loading, setLoading] = useState(false)
+  const [lastChecked, setLastChecked] = useState<string>()
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const bellRef = useRef<HTMLButtonElement | null>(null)
 
@@ -63,7 +67,7 @@ export function NotificationBell() {
       controller.abort()
       window.clearInterval(intervalId)
     }
-  }, [previewUserId])
+  }, [])
 
   // Refresh the badge after any user action that just synced (toggle item, etc.).
   useEffect(() => {
@@ -85,20 +89,21 @@ export function NotificationBell() {
     }
   }, [dataSyncState])
 
-  // Fetch list when opened.
+  // Fetch list when opened or retried. Keep the last successful check on failure.
   useEffect(() => {
     if (!open) return
     let cancelled = false
     const controller = new AbortController()
     const load = async () => {
-      setLoading(true)
       try {
         const { entries: list } = await fetchNotifications({ limit: 20 }, controller.signal)
-        if (!cancelled) setEntries(list)
+        if (!cancelled) {
+          setEntries(list)
+          setLastChecked(new Date().toISOString())
+          setStatus('ready')
+        }
       } catch {
-        if (!cancelled) setEntries([])
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setStatus('error')
       }
     }
     void load()
@@ -106,7 +111,7 @@ export function NotificationBell() {
       cancelled = true
       controller.abort()
     }
-  }, [open, previewUserId])
+  }, [open, attempt])
 
   // Click-outside to close.
   useEffect(() => {
@@ -173,7 +178,10 @@ export function NotificationBell() {
         aria-controls={open ? 'notification-dropdown' : undefined}
         className="bell-button"
         ref={bellRef}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (!open) setStatus('loading')
+          setOpen((current) => !current)
+        }}
         type="button"
       >
         <Bell size={18} />
@@ -187,10 +195,20 @@ export function NotificationBell() {
           </header>
 
           <div className="notification-dropdown-list">
-            {loading ? (
-              <p className="notification-empty">Loading...</p>
+            {status === 'error' ? (
+              <NotificationLoadError
+                checkedAt={entries.length > 0 ? lastChecked : undefined}
+                onRetry={() => {
+                  bellRef.current?.focus({ preventScroll: true })
+                  setStatus('loading')
+                  setAttempt((current) => current + 1)
+                }}
+              />
+            ) : null}
+            {status === 'loading' ? (
+              <p role="status" className="notification-empty">Loading...</p>
             ) : entries.length === 0 ? (
-              <p className="notification-empty">You&apos;re all caught up.</p>
+              status === 'ready' ? <p className="notification-empty">You&apos;re all caught up.</p> : null
             ) : (
               entries.map((entry) => (
                 <button

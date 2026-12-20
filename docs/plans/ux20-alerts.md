@@ -11,3 +11,9 @@ Verify slow and failed requests, successful retry, and quick successive month ch
 When the top bar wraps, anchor the panel to the full controls row and cap its width to the available space. Keep the unread badge, scrollable list, and wrapping footer actions. Expose the bell's expanded state and support Escape with focus return.
 
 Verify all footer actions and the unread indicator at phone, tablet, and desktop widths, including a long notification and keyboard dismissal.
+
+## 03. Notification load failures
+
+Use explicit loading, error, and successful states in both the bell and the full notification inbox. Retry a list request in place. After an unsuccessful refresh, retain the same user's earlier results with the timestamp of their successful check. Never display results from another preview identity or another inbox filter.
+
+Verify initial failure, retry, successful empty response, cached results after refresh failure, and identity and filter changes.

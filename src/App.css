@@ -712,6 +712,25 @@ html {
   text-align: center;
 }
 
+.notification-load-error {
+  background: #fbeeed;
+  color: #9b2226;
+  font-size: 13px;
+  padding: 12px 16px;
+}
+
+.page-section > .notification-load-error {
+  border-radius: 8px;
+}
+
+.notification-load-error p {
+  margin: 0 0 6px;
+}
+
+.notification-load-error .link-button {
+  min-height: 28px;
+}
+
 .notification-row,
 .notification-page-row {
   background: transparent;

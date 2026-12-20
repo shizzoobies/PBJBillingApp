@@ -7,6 +7,8 @@ import {
 } from '../lib/api'
 import type { NotificationEntry } from '../lib/types'
 import { EmailNotificationPrefsSection } from '../components/EmailNotificationPrefs'
+import { NotificationLoadError } from '../components/NotificationLoadError'
+import { useAppContext } from '../AppContext'
 
 const PAGE_SIZE = 50
 
@@ -19,30 +21,43 @@ function formatTimestamp(iso: string) {
 }
 
 export function NotificationsPage() {
+  const { previewUserId } = useAppContext()
+  return <NotificationsInbox key={previewUserId ?? 'self'} />
+}
+
+function NotificationsInbox() {
   const navigate = useNavigate()
   const [filter, setFilter] = useState<Filter>('all')
-  const [entries, setEntries] = useState<NotificationEntry[]>([])
+  const [snapshot, setSnapshot] = useState<{ filter: Filter; entries: NotificationEntry[]; checkedAt: string } | null>(null)
   const [limit, setLimit] = useState(PAGE_SIZE)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
+  const visibleSnapshot = snapshot?.filter === filter ? snapshot : null
+  const entries = visibleSnapshot?.entries ?? []
+
+  function selectFilter(next: Filter) {
+    if (filter !== next) {
+      setStatus('loading')
+      setFilter(next)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
     const controller = new AbortController()
 
     const load = async () => {
-      setLoading(true)
-      setError('')
       try {
         const { entries: list } = await fetchNotifications(
           { limit, unreadOnly: filter === 'unread' },
           controller.signal,
         )
-        if (!cancelled) setEntries(list)
+        if (!cancelled) {
+          setSnapshot({ filter, entries: list, checkedAt: new Date().toISOString() })
+          setStatus('ready')
+        }
       } catch {
-        if (!cancelled) setError('Could not load notifications.')
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setStatus('error')
       }
     }
 
@@ -51,17 +66,18 @@ export function NotificationsPage() {
       cancelled = true
       controller.abort()
     }
-  }, [filter, limit])
+  }, [filter, limit, attempt])
 
   const handleRowClick = async (entry: NotificationEntry) => {
     if (!entry.readAt) {
       try {
         await markNotificationReadRequest(entry.id)
-        setEntries((current) =>
-          current.map((item) =>
+        setSnapshot((current) => current && {
+          ...current,
+          entries: current.entries.map((item) =>
             item.id === entry.id ? { ...item, readAt: new Date().toISOString() } : item,
           ),
-        )
+        })
       } catch {
         // ignore
       }
@@ -75,13 +91,16 @@ export function NotificationsPage() {
     try {
       await markAllNotificationsReadRequest()
       const now = new Date().toISOString()
-      setEntries((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? now })))
+      setSnapshot((current) => current && {
+        ...current,
+        entries: current.entries.map((item) => ({ ...item, readAt: item.readAt ?? now })),
+      })
     } catch {
       // ignore
     }
   }
 
-  const hasMore = entries.length >= limit
+  const hasMore = status === 'ready' && entries.length >= limit
 
   return (
     <section className="page-section">
@@ -95,7 +114,7 @@ export function NotificationsPage() {
             <button
               aria-pressed={filter === 'all'}
               className={filter === 'all' ? 'segmented-option active' : 'segmented-option'}
-              onClick={() => setFilter('all')}
+              onClick={() => selectFilter('all')}
               type="button"
             >
               All
@@ -103,7 +122,7 @@ export function NotificationsPage() {
             <button
               aria-pressed={filter === 'unread'}
               className={filter === 'unread' ? 'segmented-option active' : 'segmented-option'}
-              onClick={() => setFilter('unread')}
+              onClick={() => selectFilter('unread')}
               type="button"
             >
               Unread
@@ -115,15 +134,22 @@ export function NotificationsPage() {
         </div>
       </header>
 
-      {error ? <p className="sync-banner sync-error">{error}</p> : null}
+      {status === 'error' ? (
+        <NotificationLoadError
+          checkedAt={entries.length > 0 ? visibleSnapshot?.checkedAt : undefined}
+          onRetry={() => {
+            setStatus('loading')
+            setAttempt((current) => current + 1)
+          }}
+        />
+      ) : null}
 
       <EmailNotificationPrefsSection />
 
       <div className="notifications-page-list">
-        {loading && entries.length === 0 ? (
-          <p className="notification-empty">Loading...</p>
-        ) : entries.length === 0 ? (
-          <p className="notification-empty">No notifications to show.</p>
+        {status === 'loading' ? <p role="status" className="notification-empty">Loading...</p> : null}
+        {entries.length === 0 ? (
+          status === 'ready' ? <p className="notification-empty">No notifications to show.</p> : null
         ) : (
           entries.map((entry) => (
             <button
@@ -146,7 +172,10 @@ export function NotificationsPage() {
         <div className="notifications-page-footer">
           <button
             className="logout-button"
-            onClick={() => setLimit((current) => current + PAGE_SIZE)}
+            onClick={() => {
+              setStatus('loading')
+              setLimit((current) => current + PAGE_SIZE)
+            }}
             type="button"
           >
             Load more
