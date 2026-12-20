@@ -868,9 +868,9 @@ function App() {
     return () => controller.abort()
   }, [])
 
-  // Owner-authenticated full firm settings (address/contact/etc.)
+  // Full firm settings are private to the owner outside staff preview.
   useEffect(() => {
-    if (!sessionUser) return
+    if (sessionUser?.role !== 'owner' || previewActive) return
     const controller = new AbortController()
     fetchFirmSettings(controller.signal)
       .then((settings) => {
@@ -890,7 +890,7 @@ function App() {
         /* not fatal — keep defaults */
       })
     return () => controller.abort()
-  }, [sessionUser])
+  }, [sessionUser, previewActive])
 
   // Apply firm name to the browser tab title.
   useEffect(() => {
@@ -4561,7 +4561,7 @@ function App() {
     workspaceSaving: dataSyncState === 'saving' || unsavedWorkspaceEdits,
     dataRefreshCount,
     syncMessage,
-    firmSettings,
+    firmSettings: ownerMode && !previewMode ? firmSettings : publicFirmSettings,
     setFirmSettings: (next: FirmSettings) => {
       const merged = { ...DEFAULT_FIRM_SETTINGS, ...next }
       setFirmSettings(merged)
@@ -4620,7 +4620,7 @@ function RoleAwareRoutes({ ownerMode }: { ownerMode: boolean }) {
   // them on /dashboard; a real bookkeeper keeps the existing /time landing.
   const location = useLocation()
   const navigate = useNavigate()
-  const { previewMode } = useAppContext()
+  const { previewMode, effectiveUser } = useAppContext()
   useEffect(() => {
     const ownerOnly = [
       '/time-approvals',
@@ -4780,7 +4780,7 @@ function RoleAwareRoutes({ ownerMode }: { ownerMode: boolean }) {
             invoices of clients an owner put them on. */}
         <Route
           path="/invoice-recap"
-          element={<InvoiceRecapPage ownerEstimate={ownerMode && !previewMode} />}
+          element={<InvoiceRecapPage key={effectiveUser.id} ownerEstimate={ownerMode && !previewMode} />}
         />
         <Route
           path="/plans"

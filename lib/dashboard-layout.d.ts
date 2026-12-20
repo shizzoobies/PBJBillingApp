@@ -21,7 +21,6 @@ export type StaffDashboardPanelKey =
   | 'my_queue'
   | 'watching'
   | 'my_cases'
-  | 'my_activity'
   | 'my_kpi'
 
 export type DashboardPanelKey = OwnerDashboardPanelKey | StaffDashboardPanelKey

@@ -41,10 +41,10 @@ import { useDashboardArrangement } from '../lib/useDashboardArrangement'
 import {
   fetchGlobalActivity,
   fetchTeam,
-  fetchTeamActivity,
   invoiceEstimateRequest,
   listInvoicesRequest,
 } from '../lib/api'
+import { checklistCompletedAt } from '../lib/completedTasks'
 import { stalledCaseStages, stalledStageSentence } from '../lib/stalledCase'
 import { useOpenNextStage } from '../lib/useOpenNextStage'
 import { caseRemovalKey, useRemoveCase } from '../lib/useRemoveCase'
@@ -1271,26 +1271,6 @@ function EmployeeDashboardView() {
   // Their own arrangement; in preview, the previewed person's, read-only.
   const arrangement = useDashboardArrangement({ view: 'staff', userId, readOnly: previewMode })
 
-  const [activity, setActivity] = useState<ActivityEntry[]>([])
-
-  useEffect(() => {
-    let cancelled = false
-    const controller = new AbortController()
-    const load = async () => {
-      try {
-        const result = await fetchTeamActivity(userId, 10)
-        if (!cancelled) setActivity(result.entries)
-      } catch {
-        if (!cancelled) setActivity([])
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-      controller.abort()
-    }
-  }, [userId])
-
   const todayIso = today()
   const weekEndIso = addDays(todayIso, 7)
   const threeDaysAgo = addDays(todayIso, -3)
@@ -1317,7 +1297,7 @@ function EmployeeDashboardView() {
 
   // Stuck cases (employee variant): the EFFECTIVE user holds the current stage
   // (i.e. is the assignee on the in-progress checklist) and there's been no
-  // activity on that case's checklist in 3+ days. Also (featreq-ed73d181) a case
+  // recorded step completion or task creation in 3+ days. Also (featreq-ed73d181) a case
   // whose finished step is theirs and whose next step never opened: they can
   // revive it from the card (Open next step now is the owner's or the assignee's).
   const stalledSince = addDays(todayIso, -STALLED_CASE_WINDOW_DAYS)
@@ -1327,19 +1307,6 @@ function EmployeeDashboardView() {
   )
   const caseNotes = useCaseNotes()
   const stuckCaseIds = useMemo(() => {
-    const checklistRecency = new Map<string, string>()
-    for (const entry of activity) {
-      if (typeof entry.target === 'string') {
-        for (const c of data.checklists) {
-          if (entry.target.includes(c.id)) {
-            const prev = checklistRecency.get(c.id)
-            if (!prev || prev < entry.timestamp) {
-              checklistRecency.set(c.id, entry.timestamp)
-            }
-          }
-        }
-      }
-    }
     const cutoffIso = `${threeDaysAgo}T00:00:00.000Z`
     const ids = new Set<string>(myStalledStages.map((stage) => stage.caseId || stage.id))
     for (const c of data.checklists) {
@@ -1347,16 +1314,15 @@ function EmployeeDashboardView() {
       if (isChecklistSkipped(c)) continue
       if (c.assigneeId !== userId) continue
       if (isComplete(c)) continue
-      const lastActivity = checklistRecency.get(c.id)
-      const lastActivityOk = lastActivity && lastActivity >= cutoffIso
-      const created = c.createdAt
-      const createdRecent = created && created >= cutoffIso
-      if (!lastActivityOk && !createdRecent) {
+      const lastCompletion = checklistCompletedAt(c)
+      const completedRecently = lastCompletion && lastCompletion >= cutoffIso
+      const createdRecently = c.createdAt && c.createdAt >= cutoffIso
+      if (!completedRecently && !createdRecently) {
         ids.add(c.caseId)
       }
     }
     return ids
-  }, [activity, data.checklists, threeDaysAgo, userId, myStalledStages])
+  }, [data.checklists, threeDaysAgo, userId, myStalledStages])
 
   // Same as the owner view: a skipped task is not in the queue.
   const myChecklists = data.checklists.filter(
@@ -1623,27 +1589,6 @@ function EmployeeDashboardView() {
                 </li>
               )
             })}
-          </ul>
-        )}
-      </DashboardPanel>
-
-      <DashboardPanel panel="my_activity" label="My recent activity">
-        {activity.length === 0 ? (
-          <p className="empty-state">No recent activity.</p>
-        ) : (
-          <ul className="dashboard-activity">
-            {activity.map((entry) => (
-              <li key={entry.id}>
-                <span className="dashboard-activity-actor">{firstName}</span>
-                <span className="dashboard-activity-action">
-                  {describeActivityAction(entry.action)}
-                </span>
-                <span className="dashboard-activity-target">{entry.target}</span>
-                <span className="dashboard-activity-time">
-                  {formatActivityTimestamp(entry.timestamp)}
-                </span>
-              </li>
-            ))}
           </ul>
         )}
       </DashboardPanel>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../App'
 import { installFetchMock, OWNER_SESSION } from './helpers'
 
@@ -98,4 +98,48 @@ describe('App boot', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveFocus()
   })
+
+  it('staff use public branding and never request owner activity or firm settings', async () => {
+    const requested: string[] = []
+    installFetchMock({
+      sessionUser: {
+        id: 'emp-jordan', name: 'Jordan Ellis', email: 'jordan@example.com',
+        role: 'employee', staffRole: 'Bookkeeper', totpEnabled: true,
+      },
+      extraRoutes: [(path) => {
+        requested.push(path)
+        if (path.endsWith('/api/firm-settings/public')) {
+          return new Response(JSON.stringify({ name: 'Staff sample firm', tagline: 'Accounting' }))
+        }
+      }],
+    })
+    render(<App />)
+    await screen.findByRole('region', { name: 'My queue' })
+    expect(await screen.findByText('Staff sample firm', { selector: 'strong' })).toBeInTheDocument()
+    expect(requested.some((path) => path.endsWith('/api/firm-settings'))).toBe(false)
+    expect(requested.some((path) => (path.endsWith('/activity') || path.includes('/api/activity')))).toBe(false)
+    expect(screen.queryByRole('region', { name: 'My recent activity' })).toBeNull()
+  })
+
+  it('owner activity and settings remain available and preview uses the staff view', async () => {
+    const requested: string[] = []
+    installFetchMock({
+      sessionUser: OWNER_SESSION,
+      extraRoutes: [(path) => { requested.push(path); return undefined }],
+    })
+    render(<App />)
+    await screen.findByRole('region', { name: 'Recent activity' })
+    await waitFor(() => expect(requested.some((path) => path.endsWith('/api/firm-settings'))).toBe(true))
+    expect(requested.some((path) => path.endsWith('/api/activity'))).toBe(true)
+    requested.length = 0
+    fireEvent.change(await screen.findByRole('combobox', { name: /Viewing as/ }), { target: { value: 'emp-jordan' } })
+    await screen.findByRole('region', { name: 'My queue' })
+    expect(requested.some((path) => path.endsWith('/api/firm-settings'))).toBe(false)
+    expect(requested.some((path) => (path.endsWith('/activity') || path.includes('/api/activity')))).toBe(false)
+    expect(screen.queryByRole('region', { name: /recent activity/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Exit preview' }))
+    await screen.findByRole('region', { name: 'Recent activity' })
+    await waitFor(() => expect(requested.some((path) => path.endsWith('/api/firm-settings'))).toBe(true))
+  })
+
 })
