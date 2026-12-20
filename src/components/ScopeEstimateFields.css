@@ -1,0 +1,167 @@
+.scope-estimate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.scope-estimate :is(.field, .input, details, fieldset) {
+  min-width: 0;
+}
+
+.scope-estimate :is(h4, p) {
+  margin: 0;
+}
+
+.scope-estimate :is(.input, button) {
+  max-width: 100%;
+  min-height: 2.5rem;
+}
+
+.scope-estimate summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--berry);
+  padding-block: 0.45rem;
+  font-weight: 700;
+}
+
+.scope-estimate :is(summary, .scope-estimate-line, button):focus-visible {
+  outline: 3px solid var(--berry);
+  outline-offset: 3px;
+}
+
+.scope-estimate-grid,
+.scope-estimate-lead {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem 1rem;
+  align-items: end;
+}
+
+.scope-estimate details .scope-estimate-grid {
+  margin-top: 0.75rem;
+}
+
+.scope-estimate-lead {
+  align-items: center;
+  padding: 1rem;
+  border-left: 4px solid var(--berry);
+  background: var(--soft);
+  border-radius: var(--radius-sm);
+}
+
+.scope-estimate-lead .field:first-child span {
+  color: var(--berry);
+  font-size: 0.92rem;
+}
+
+.scope-estimate-lead input[type="number"] {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.scope-estimate-line {
+  scroll-margin-block: 8rem 3rem;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.scope-estimate-heading,
+.scope-estimate-actions,
+.scope-estimate-options fieldset > div {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  flex-wrap: wrap;
+}
+
+.scope-estimate-heading {
+  margin-bottom: 0.4rem;
+}
+
+.scope-estimate-heading button {
+  margin-left: auto;
+}
+
+.scope-estimate .check-row {
+  min-height: 2.5rem;
+}
+
+.scope-estimate-price {
+  display: grid;
+  align-self: center;
+  color: var(--plum);
+  font-variant-numeric: tabular-nums;
+}
+
+.scope-estimate-price span {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.scope-estimate-catalog {
+  flex: 1 1 15rem;
+}
+
+.scope-estimate-catalog[open] {
+  flex-basis: 100%;
+}
+
+.scope-estimate-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  margin-block: 0.5rem;
+}
+
+.scope-estimate-search > * {
+  grid-area: 1 / 1;
+}
+
+.scope-estimate-search svg {
+  pointer-events: none;
+  margin-left: 0.75rem;
+  z-index: 1;
+  color: var(--muted);
+}
+
+.scope-estimate-search .input {
+  padding-left: 2.25rem;
+}
+
+.scope-estimate-options {
+  max-height: min(24rem, 50vh);
+  overflow-y: auto;
+  padding: 0.4rem;
+}
+
+.scope-estimate-options fieldset {
+  padding: 0 0 1rem;
+  margin: 0;
+  border: 0;
+}
+
+.scope-estimate-options legend {
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  background: var(--soft);
+  color: var(--plum);
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+}
+
+.scope-estimate-options fieldset > div {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 0.45rem 0.3rem;
+}
+
+.scope-estimate-options .button-row {
+  gap: 0.4rem;
+}
+
+.scope-estimate-options button {
+  padding: 0.35rem 0.6rem;
+}
