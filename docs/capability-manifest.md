@@ -122,6 +122,8 @@ Brittany can select Employee work review (nonbillable) when entering her own tim
 
 ## Timesheet page
 
+On Time and Timesheet, staff can expand Workspace summary for monthly billable hours, open assigned checklist items and visible clients. In a multi-week Timesheet range, Open week to submit jumps to the exact week at the front of the guided submission flow. If there is no eligible week (or in owner view or preview), Open this week switches to the current weekly view.
+
 - Day-by-day view of what each person worked on, scoped by the shared Report period, with a total. Owner can switch between team members; staff see their own.
 - To review one client for one person, open Timesheet, pick the Team member (owner only) and Report period, then use Search clients to narrow the Client dropdown and choose the client. Options come from the person's logged time, including historical clients. The list, daily totals and Client total show only that client's logged minutes in the selected period. Choose All clients to restore the full view. In single-week mode, the approval, lock, sent-back count and submission still apply to the full week. Staff can filter their own time.
 - Single-week mode (Report period = This week, or a one-week range): navigate weeks with ◀ ▶ arrows or "This week", and the approval / lock status for that week shows alongside. The "Submit timesheet" button opens the guided flow (above), which starts with the oldest past week still owed, not the week viewed.

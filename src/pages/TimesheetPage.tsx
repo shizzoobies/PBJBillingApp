@@ -14,7 +14,7 @@ import {
 // A timesheet row's duration is BILLED time (`entry.minutes`), never the length
 // of its clock span — see `src/lib/timesheetDays.ts` for why those differ.
 import { timesheetDays } from '../lib/timesheetDays'
-import { submitTimesheetButtonState } from '../lib/timesheetSubmitPlan'
+import { buildTimesheetSubmitPlan, submitTimesheetButtonState } from '../lib/timesheetSubmitPlan'
 import type { TimeEntry, WeeklySubmission } from '../lib/types'
 import {
   clientName,
@@ -51,7 +51,7 @@ function weekReportPeriod(weekStartIso: string): ReportPeriod {
 }
 
 export function TimesheetPage() {
-  const { data, role, visibleEntries, activeEmployeeId, reportPeriod, setReportPeriod } =
+  const { data, role, visibleEntries, activeEmployeeId, reportPeriod, setReportPeriod, previewMode } =
     useAppContext()
   const employees = data.employees
   const clients = data.clients
@@ -70,6 +70,15 @@ export function TimesheetPage() {
   const singleWeek = isSingleWeek(reportPeriod, today)
   // The Sun–Sat week the weekly workflow operates on (derived from the range).
   const weekStart = reportPeriod.from
+  const nextSubmitTarget = !singleWeek && role !== 'owner' && !previewMode
+    ? buildTimesheetSubmitPlan({
+      employeeId: activeEmployeeId,
+      entries: data.timeEntries ?? [],
+      submissions: data.weeklySubmissions ?? [],
+      locks: data.timesheetLocks,
+      payrollWeeks: data.payrollWeekLocks,
+    }).target
+    : null
 
   const employeeEntries = useMemo(
     () => visibleEntries.filter((entry) => entry.employeeId === viewedEmployeeId),
@@ -228,8 +237,29 @@ export function TimesheetPage() {
           />
         ) : (
           <p className="timesheet-multiweek-hint">
-            Showing a multi-week range (read-only). Select a single week (Report period → This
-            week) to submit or lock a timesheet.
+            Showing a multi-week range (read-only). Select a single week to submit or lock a timesheet.
+            {nextSubmitTarget ? (
+              <>
+                {' '}
+                <button
+                  className="link-action"
+                  type="button"
+                  onClick={() => setReportPeriod(weekReportPeriod(nextSubmitTarget.weekStart))}
+                >
+                  Open week to submit ({getWeekLabel(nextSubmitTarget.weekStart)})
+                </button>
+              </>
+            ) : (
+              <> {' '}
+                <button
+                  className="link-action"
+                  type="button"
+                  onClick={() => setReportPeriod({ preset: 'week', ...presetRange('week', today) })}
+                >
+                  Open this week
+                </button>
+              </>
+            )}
           </p>
         )}
 

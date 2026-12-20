@@ -24,6 +24,7 @@ import { DesktopAppButton } from './DesktopAppButton'
 import { NotificationBell } from './NotificationBell'
 import { QuickFeedback } from './QuickFeedback'
 import { SummaryItem } from './SummaryItem'
+import './staff-workspace-summary.css'
 import { TopbarTimer } from './TopbarTimer'
 import { navItems, navSections, type NavItem } from './navItems'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
@@ -340,26 +341,29 @@ export function AppLayout() {
         </header>
 
         {showSummaryStrip ? (
-          <section className="summary-strip" aria-label="Workspace summary">
-            <SummaryItem
-              icon={Clock3}
-              label="My billable time"
-              value={formatDecimalHours(billableMinutes)}
-              detail={`${periodVisibleEntries.length} in ${billingPeriodLabel}`}
-            />
-            <SummaryItem
-              icon={ListChecks}
-              label="Assigned checklist items"
-              value={openChecklistItems.toString()}
-              detail={`${myChecklists.length} assigned checklists`}
-            />
-            <SummaryItem
-              icon={CircleDollarSign}
-              label="Visible clients"
-              value={visibleClients.length.toString()}
-              detail={roleLabel}
-            />
-          </section>
+          <details className="staff-workspace-summary" key={location.pathname}>
+            <summary>Workspace summary ({billingPeriodLabel})</summary>
+            <section className="summary-strip" aria-label="Workspace summary">
+              <SummaryItem
+                icon={Clock3}
+                label="My billable time"
+                value={formatDecimalHours(billableMinutes)}
+                detail={`${periodVisibleEntries.length} in ${billingPeriodLabel}`}
+              />
+              <SummaryItem
+                icon={ListChecks}
+                label="Assigned checklist items"
+                value={openChecklistItems.toString()}
+                detail={`${myChecklists.length} assigned checklists`}
+              />
+              <SummaryItem
+                icon={CircleDollarSign}
+                label="Visible clients"
+                value={visibleClients.length.toString()}
+                detail={roleLabel}
+              />
+            </section>
+          </details>
         ) : null}
 
         <Outlet />

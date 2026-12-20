@@ -1,0 +1,17 @@
+.staff-workspace-summary {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.staff-workspace-summary > summary {
+  padding: 10px 14px;
+  font-weight: 650;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.staff-workspace-summary .summary-strip {
+  padding: 0 10px 10px;
+}

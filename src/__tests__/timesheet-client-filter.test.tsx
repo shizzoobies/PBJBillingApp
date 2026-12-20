@@ -101,6 +101,24 @@ describe('Timesheet client filter', () => {
     expect(screen.getByText('No time logged for Allison on Cooper & Cooper in this period.')).toBeInTheDocument()
   })
 
+  it('opens the oldest owed week directly from a multi-week range', () => {
+    const { rerender } = mount('employee')
+    context = { ...context, reportPeriod: { preset: 'custom', from: '2026-08-01', to: '2026-08-31' } }
+    rerender(<TimesheetPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Open week to submit/ }))
+    expect(context.setReportPeriod).toHaveBeenCalledWith({ preset: 'custom', from: '2026-08-09', to: '2026-08-15' })
+    expect(context.submitWeeklyTimesheet).not.toHaveBeenCalled()
+  })
+
+  it('offers the current week in a multi-week staff preview', () => {
+    const { rerender } = mount('employee', true)
+    context = { ...context, reportPeriod: { preset: 'custom', from: '2026-08-01', to: '2026-08-31' } }
+    rerender(<TimesheetPage />)
+    expect(screen.queryByRole('button', { name: /Open week to submit/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open this week' }))
+    expect(context.setReportPeriod).toHaveBeenCalledWith({ preset: 'week', from: '2026-08-16', to: '2026-08-22' })
+  })
+
   it('offers the full week for staff submission with a client selected', () => {
     mount('employee')
     expect(screen.queryByRole('combobox', { name: 'Team member' })).toBeNull()
