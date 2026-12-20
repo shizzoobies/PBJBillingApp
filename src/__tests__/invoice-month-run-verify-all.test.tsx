@@ -94,6 +94,7 @@ describe('Verify all with Stripe', () => {
   it('is offered even when the shown month has nothing processing', async () => {
     mockList.mockResolvedValue([])
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
+    fireEvent.click(screen.getByText('More invoice tools'))
     await waitFor(() => expect(verifyAllButton()).toBeInTheDocument())
   })
 
@@ -112,6 +113,7 @@ describe('Verify all with Stripe', () => {
     ])
 
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
+    fireEvent.click(screen.getByText('More invoice tools'))
     await waitFor(() => expect(verifyAllButton()).toBeInTheDocument())
     fireEvent.click(verifyAllButton()!)
 
@@ -135,6 +137,7 @@ describe('Verify all with Stripe', () => {
       invoices: [],
     })
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
+    fireEvent.click(screen.getByText('More invoice tools'))
     await waitFor(() => expect(verifyAllButton()).toBeInTheDocument())
     fireEvent.click(verifyAllButton()!)
     await screen.findByText('Nothing is holding — no invoices are mid-payment.')
@@ -144,6 +147,7 @@ describe('Verify all with Stripe', () => {
     mockList.mockResolvedValue([])
     mockVerifyAll.mockRejectedValue(new Error('Could not reach Stripe to check.'))
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
+    fireEvent.click(screen.getByText('More invoice tools'))
     await waitFor(() => expect(verifyAllButton()).toBeInTheDocument())
     fireEvent.click(verifyAllButton()!)
     await screen.findByRole('alert')

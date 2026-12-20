@@ -642,6 +642,7 @@ describe('InvoiceMonthRun — the derived mark is not an edit', () => {
       unverifiable: [],
       invoices: [],
     })
+    fireEvent.click(screen.getByText('More invoice tools'))
     fireEvent.click(screen.getByRole('button', { name: /Verify all with Stripe/ }))
 
     // The mark arrives (so it reaches the open editor), and it is not an edit.

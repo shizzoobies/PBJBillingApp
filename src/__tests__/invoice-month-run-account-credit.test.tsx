@@ -449,6 +449,7 @@ describe('InvoiceMonthRun - credit drawn at generation', () => {
     vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
 
+    fireEvent.click(screen.getByText('More invoice tools'))
     fireEvent.click(await screen.findByRole('button', { name: /Void & regenerate/ }))
 
     expect(
@@ -467,6 +468,7 @@ describe('InvoiceMonthRun - credit drawn at generation', () => {
     vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
 
+    fireEvent.click(screen.getByText('More invoice tools'))
     fireEvent.click(await screen.findByRole('button', { name: /Void & regenerate/ }))
 
     expect(

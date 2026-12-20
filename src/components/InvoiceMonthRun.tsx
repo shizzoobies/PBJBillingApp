@@ -1,3 +1,4 @@
+import './InvoiceRunTools.css'
 import {
   AlertTriangle,
   ChevronLeft,
@@ -2053,7 +2054,7 @@ export function InvoiceMonthRun({
 
   return (
     <div className="panel invoice-month-run">
-      <div className="section-heading">
+      <div className="section-heading invoice-run-heading">
         <div>
           <p className="section-kicker">Monthly run</p>
           <h2>Invoices</h2>
@@ -2101,48 +2102,54 @@ export function InvoiceMonthRun({
               <ChevronRight size={16} />
             </button>
           </div>
-          <button type="button" className="secondary-action" disabled={busy} onClick={generate}>
+          <button type="button" className="primary-action" disabled={busy} onClick={generate}>
             <RefreshCw size={15} />
             {busy ? 'Working…' : 'Generate'}
           </button>
-          {/* Rebuilds a month that has moved on since it was generated.
-              Disabled when there is nothing unsent to throw away — the button
-              would otherwise look like it refreshes sent invoices too. */}
-          <button
-            type="button"
-            className="secondary-action"
-            disabled={busy || toReview + reviewed === 0}
-            title={
-              toReview + reviewed === 0
-                ? 'Nothing to regenerate — no unsent invoices this month'
-                : 'Void this month’s unsent invoices and build them again from current data'
-            }
-            onClick={() => void regenerate()}
-          >
-            <RotateCcw size={15} />
-            Void &amp; regenerate
-          </button>
-          {/* The sweep: every mid-payment invoice, any month, checked against
-              Stripe at once. Always offered — whether anything is holding is
-              exactly what it answers, and the months holding one may not be
-              the month on screen. */}
-          <button
-            type="button"
-            className="secondary-action"
-            disabled={busy}
-            title="Check every invoice with a payment going through against Stripe and record what actually settled"
-            onClick={() => void verifyAll()}
-          >
-            <ShieldCheck size={15} />
-            Verify all with Stripe
-          </button>
-          <a
-            className="secondary-action"
-            href={`/api/invoices/export.csv?period=${encodeURIComponent(period)}`}
-          >
-            <Download size={15} />
-            Download for QBO
-          </a>
+          <details className="invoice-more-tools">
+            <summary>More invoice tools</summary>
+            <div className="invoice-tool-groups">
+              <section>
+                <h3>Payment checks and export</h3>
+                <p>Verify payments in progress across all months. The CSV covers {getBillingPeriodLabel(period)} only.</p>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  disabled={busy}
+                  title="Check every invoice with a payment going through against Stripe and record what actually settled"
+                  onClick={() => void verifyAll()}
+                >
+                  <ShieldCheck size={15} />
+                  Verify all with Stripe
+                </button>
+                <a
+                  className="secondary-action"
+                  href={`/api/invoices/export.csv?period=${encodeURIComponent(period)}`}
+                >
+                  <Download size={15} />
+                  Download for QBO
+                </a>
+              </section>
+              <section>
+                <h3>Rebuild unsent invoices for {getBillingPeriodLabel(period)}</h3>
+                <p>Rebuilding discards edits, notes and review status on unsent invoices. Sent and paid invoices stay intact.</p>
+                <button
+                  type="button"
+                  className="secondary-action invoice-rebuild"
+                  disabled={busy || toReview + reviewed === 0}
+                  title={
+                    toReview + reviewed === 0
+                      ? 'Nothing to regenerate. No unsent invoices this month'
+                      : 'Void this month’s unsent invoices and build them again from current data'
+                  }
+                  onClick={() => void regenerate()}
+                >
+                  <RotateCcw size={15} />
+                  Void &amp; regenerate
+                </button>
+              </section>
+            </div>
+          </details>
         </div>
       </div>
 

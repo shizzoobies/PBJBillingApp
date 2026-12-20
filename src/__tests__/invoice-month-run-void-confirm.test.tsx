@@ -205,6 +205,25 @@ describe('Void while a bank payment is clearing', () => {
 })
 
 describe('Void & regenerate leaves a clearing payment alone and says so', () => {
+  it('separates Generate from rebuilding and keeps the month in a declined confirmation', async () => {
+    mockList.mockResolvedValue([makeInvoice({ status: 'draft', sentAt: null })])
+    confirm.mockReturnValue(false)
+    render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
+    await screen.findByRole('tab', { name: /Sent/ })
+    const tools = screen.getByText('More invoice tools').closest('details')!
+    expect(tools.open).toBe(false)
+    expect(screen.getByRole('button', { name: 'Generate' }).closest('details')).toBeNull()
+    fireEvent.click(screen.getByText('More invoice tools'))
+    expect(mockRegenerate).not.toHaveBeenCalled()
+    const label = within(tools).getByRole('heading', { name: /Rebuild unsent invoices/ }).textContent!.replace('Rebuild unsent invoices for ', '')
+    expect(label).toMatch(/[a-z]+ \d{4}/i)
+    expect(within(tools).getByRole('link', { name: 'Download for QBO' })).toHaveAttribute('href',
+      '/api/invoices/export.csv?period=' + (screen.getByLabelText('Billing month') as HTMLInputElement).value)
+    fireEvent.click(within(tools).getByRole('button', { name: /Void & regenerate/ }))
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining(label)))
+    expect(mockRegenerate).not.toHaveBeenCalled()
+  })
+
   it('names how many invoices were left because a bank payment is clearing', async () => {
     mockList.mockResolvedValue([
       makeInvoice({ id: 'inv-draft', status: 'draft', sentAt: null }),
@@ -225,6 +244,7 @@ describe('Void & regenerate leaves a clearing payment alone and says so', () => 
     render(<InvoiceMonthRun clients={clients} onPrint={vi.fn()} />)
     await screen.findByRole('tab', { name: /Sent/ })
 
+    fireEvent.click(screen.getByText('More invoice tools'))
     fireEvent.click(await screen.findByRole('button', { name: /Void & regenerate/ }))
 
     expect(
