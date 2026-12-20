@@ -40,6 +40,7 @@ export function NotificationBell() {
   const [entries, setEntries] = useState<NotificationEntry[]>([])
   const [loading, setLoading] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const bellRef = useRef<HTMLButtonElement | null>(null)
 
   // Initial load + 60s poll for the badge.
   useEffect(() => {
@@ -155,10 +156,23 @@ export function NotificationBell() {
   const badgeLabel = unreadCount > 9 ? '9+' : String(unreadCount)
 
   return (
-    <div className="notification-bell" ref={containerRef}>
+    <div
+      className="notification-bell"
+      ref={containerRef}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.stopPropagation()
+          setOpen(false)
+          bellRef.current?.focus()
+        }
+      }}
+    >
       <button
         aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}`}
+        aria-expanded={open}
+        aria-controls={open ? 'notification-dropdown' : undefined}
         className="bell-button"
+        ref={bellRef}
         onClick={() => setOpen((current) => !current)}
         type="button"
       >
@@ -167,7 +181,7 @@ export function NotificationBell() {
       </button>
 
       {open ? (
-        <div className="notification-dropdown" role="dialog" aria-label="Notifications">
+        <div id="notification-dropdown" className="notification-dropdown" role="dialog" aria-label="Notifications">
           <header className="notification-dropdown-header">
             <strong>Notifications</strong>
           </header>

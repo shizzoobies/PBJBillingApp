@@ -808,6 +808,8 @@ Use the categories at the top of Settings to open Client defaults, Proposals, Fi
 
 ## Notifications
 
+- The notification panel fits within the top bar on narrow screens, with its footer actions available. Open or close it with the bell. Escape closes the open panel and returns focus to the bell.
+
 - In-app bell with unread count + email (when email service is configured): task assigned, workflow stage advanced, case completed, manual time entries that open the person, week and entry on Payroll review, "waiting cleared" (the task a step was waiting on is done), and the waiting-on hand-off itself: someone is waiting on you, they finished your part, or they have a question about it.
 - Every notification email names its CLIENT: a labeled "Client: <name>" line at the top and in the subject (client-less ones omit it).
 - Emails include a one-click sign-in link.

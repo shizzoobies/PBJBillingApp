@@ -677,6 +677,23 @@ html {
   z-index: 40;
 }
 
+/* Once the top bar wraps, the bell may sit against the left edge.
+   Anchor the panel to the controls' full row at these widths. */
+@media (max-width: 1100px) {
+  .topbar .topbar-actions {
+    position: relative;
+  }
+
+  .topbar .notification-bell {
+    position: static;
+  }
+
+  .topbar .notification-dropdown {
+    max-height: min(480px, 60dvh);
+    width: min(340px, 100%);
+  }
+}
+
 .notification-dropdown-header {
   border-bottom: 1px solid var(--line);
   padding: 12px 16px;
@@ -725,6 +742,7 @@ html {
 }
 
 .notification-message {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
@@ -749,9 +767,18 @@ html {
 .notification-dropdown-footer {
   border-top: 1px solid var(--line);
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: space-between;
   padding: 10px 16px;
+}
+
+.notification-dropdown-footer .link-button {
+  min-height: 28px;
+}
+
+.notification-row {
+  padding-right: 28px;
 }
 
 .link-button {
