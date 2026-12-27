@@ -11,7 +11,6 @@
 .qbo-table caption { text-align: left; margin-block-end: 0.5rem; }
 .qbo-table-wrap:focus-visible { outline: 2px solid var(--accent, #9b2852); outline-offset: 3px; }
 .qbo-customer-mappings { border-top: 1px solid var(--border, #d9e1e8); padding-top: 1rem; }
-.qbo-customer-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .qbo-customer-editor { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 1rem; }
 .qbo-customer-mappings :is(input, select) { width: 100%; min-width: 0; max-width: 32rem; }
 .qbo-row-detail { display: block; margin-top: 0.25rem; }
@@ -23,5 +22,40 @@
 .qbo-table :is(th, td):last-child { min-width: 9rem; }
 .qbo-table { overflow-wrap: normal; }
 .qbo-table td:nth-child(4), .qbo-table td:nth-child(5) { white-space: nowrap; }
-@media (max-width: 600px) { .qbo-customer-fields { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .qbo-table { min-width: 36rem; } .qbo-panel button { max-width: 100%; white-space: normal; } }
+
+.qbo-link-count { color: var(--muted); font-size: 0.875rem; }
+.qbo-directory, .qbo-choices {
+  list-style: none; padding: 0; margin: 0; min-width: 0;
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding: 0.5rem;
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+}
+.qbo-directory { max-height: min(28rem, 53dvh); }
+.qbo-directory > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6rem; padding: 0.8rem 1rem; }
+.qbo-directory > li + li, .qbo-choices > li + li { border-top: 1px solid var(--line); }
+.qbo-directory > li:focus-within { background: var(--soft); }
+.qbo-directory strong, .qbo-directory span { display: block; overflow-wrap: anywhere; }
+.qbo-directory span { font-size: 0.875rem; color: var(--muted); margin-top: 0.2rem; }
+.qbo-directory .qbo-linked { color: var(--green); }
+.qbo-directory button, .qbo-picker button { min-height: 44px; }
+.qbo-picker {
+  border: 1px solid var(--line); padding: 0; margin: auto;
+  width: min(34rem, 94vw); max-width: 94vw; max-height: 94dvh;
+  background: var(--surface); color: var(--ink); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+}
+.qbo-picker::backdrop { background: rgb(32 24 35 / 55%); }
+.qbo-picker-content { display: flex; flex-direction: column; gap: 0.8rem; padding: clamp(1rem, 4vw, 1.5rem); max-height: 91dvh; overflow-y: auto; }
+.qbo-picker-content > :not(.qbo-choices) { flex-shrink: 0; }
+.qbo-picker h4 { font-size: 1.1rem; line-height: 1.4; }
+.qbo-choices { max-height: 42dvh; min-height: 3.5rem; }
+.qbo-choices button {
+  width: 100%; border: none; background: var(--surface); color: var(--ink);
+  padding: 0.75rem; font: inherit; text-align: left; overflow-wrap: anywhere;
+}
+.qbo-choices button:enabled:hover, .qbo-choices button:focus-visible { background: var(--soft); color: var(--berry); }
+.qbo-choices button:disabled { color: var(--muted); opacity: 1; cursor: not-allowed; }
+.qbo-customer-mappings :is(button, input):focus-visible { outline: 2px solid var(--berry); outline-offset: 2px; }
+.qbo-choices button:focus-visible { outline-offset: -3px; }
+@media (max-width: 600px) {
+  .qbo-directory > li { grid-template-columns: 1fr; justify-items: start; padding: 0.75rem; }
+}

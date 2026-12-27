@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-27. QuickBooks client matching.** Settings shows the PBJ client directory below employee links. Choose a customer on a client row, then Save customer links. Payroll sending remains blocked. See docs/plans/qbo-client-visibility-dec27.md.
+
 **2026-12-27. QuickBooks production setup.** Intuit approved the assessment. Alex authorized the three private tables, credentials and owner connection with preview only. See [the rollout plan](plans/qbo-production-dec27.md). Keep all production time writes blocked until a separate pilot approval. The employee deactivation branch is separate.
 
 **2026-12-20. Client Review is live.** Alex approved the private production history table, each of the 13 individual usability releases and their voice updates. `featreq-2cc00e30` shipped at `f77e2782`. Use Dashboard or Clients > Scope, compare the original against current work, save versions and complete the annual review separately. Counts are manual. Letter auto-fill awaits Brittany. Keep QuickBooks local. See the December 20 release entry in section 5 and the per-release receipts for deployment status. For voice knowledge updates use the verified PBJ-only document process below, never the ambient credentials.
@@ -1925,6 +1927,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-27. Client visibility.** A filtered dropdown hid matching client names until opened. Show names and current links directly, with a searchable QuickBooks chooser covering the full directory. No API or schema changes. Verify with fictional saves only.
 
 **2026-12-27. QuickBooks.** Brought the reviewed customer and internal hours integration forward from bc047266. Production uses its own OAuth credentials and token encryption key. The callback is registered. Confirm deployment receipts and firm consent separately.
 

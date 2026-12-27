@@ -7,7 +7,7 @@ import * as api from '../lib/api'
 import { ApiError, type QboEmployees, type QboPreview, type QboStatus } from '../lib/types'
 
 vi.mock('../lib/api', () => ({
-  fetchQboStatus: vi.fn(), fetchQboEmployees: vi.fn(), saveQboMappings: vi.fn(),
+  fetchQboCustomers: vi.fn(), fetchQboStatus: vi.fn(), fetchQboEmployees: vi.fn(), saveQboMappings: vi.fn(),
   connectQbo: vi.fn(), disconnectQbo: vi.fn(), previewQboHours: vi.fn(), sendQboHours: vi.fn(),
 }))
 const connected: QboStatus = { configured: true, connected: true, environment: 'sandbox', realmId: 'demo', companyName: 'Demo company', reconnectRequired: false }
@@ -27,6 +27,7 @@ async function openPreview() {
 }
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(api.fetchQboCustomers).mockResolvedValue({ realmId: 'demo', clients: [], customers: [], mappings: [] })
   vi.mocked(api.fetchQboStatus).mockResolvedValue(connected)
   vi.mocked(api.fetchQboEmployees).mockResolvedValue(employees)
   vi.mocked(api.previewQboHours).mockResolvedValue(preview)
