@@ -245,6 +245,7 @@ describe('pickContainerEnv', () => {
   it('pins exactly the names the app is allowed to receive', () => {
     expect(CONTAINER_ENV_NAMES).toEqual([
       'DATABASE_URL',
+      'QBO_CLIENT_ID', 'QBO_CLIENT_SECRET', 'QBO_ENVIRONMENT', 'QBO_TOKEN_ENC_KEY', 'QBO_REDIRECT_URI',
       'PGSSLMODE',
       'NODE_ENV',
       'APP_PUBLIC_URL',

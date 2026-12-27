@@ -79,6 +79,30 @@ import type { WeekPlanEntry, WeekPlanMark } from '../../lib/week-plan.js'
 import type { DenialPart, EntryMark, InvoicedFact, MarkPartners } from '../../lib/payroll-week-approvals.js'
 import type { SkipReasonCategory } from '../../lib/checklist-skip.js'
 import type { DashboardLayout } from '../../lib/dashboard-layout.js'
+import type { QboCustomers, QboCustomerMapping, QboEmployees, QboMapping, QboPreview, QboSendResult, QboStatus } from './types'
+
+async function qboRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(`/api/qbo/${path}`, { credentials: 'same-origin', ...init })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiError(response.status, typeof body?.message === 'string' ? body.message : 'QuickBooks could not complete this request. Try again.', typeof body?.error === 'string' ? body.error : undefined)
+  }
+  if (!body) throw new Error('QuickBooks returned an unreadable response.')
+  return body as T
+}
+
+const qboJson = (method: string, body: unknown, signal?: AbortSignal): RequestInit => ({
+  method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+export const fetchQboStatus = (signal?: AbortSignal) => qboRequest<QboStatus>('status', { signal })
+export const connectQbo = (signal?: AbortSignal) => qboRequest<{ url: string }>('connect', qboJson('POST', {}, signal))
+export const disconnectQbo = (signal?: AbortSignal) => qboRequest<unknown>('disconnect', qboJson('POST', {}, signal))
+export const fetchQboEmployees = (signal?: AbortSignal) => qboRequest<QboEmployees>('employees', { signal })
+export const saveQboMappings = (mappings: QboMapping[], expectedMappings: QboMapping[], expectedRealmId: string, signal?: AbortSignal) => qboRequest<{ mappings: QboMapping[] }>('mappings', qboJson('PUT', { mappings, expectedMappings, expectedRealmId }, signal))
+export const fetchQboCustomers = (signal?: AbortSignal) => qboRequest<QboCustomers>('customers', { signal })
+export const saveQboCustomerMappings = (mappings: QboCustomerMapping[], expectedMappings: QboCustomerMapping[], expectedRealmId: string, signal?: AbortSignal) => qboRequest<{ mappings: QboCustomerMapping[] }>('customer-mappings', qboJson('PUT', { mappings, expectedMappings, expectedRealmId }, signal))
+export const previewQboHours = (periodStart: string, signal?: AbortSignal) => qboRequest<QboPreview>(`preview?periodStart=${encodeURIComponent(periodStart)}`, { signal })
+export const sendQboHours = (periodStart: string, previewToken: string, signal?: AbortSignal) => qboRequest<QboSendResult>('send', qboJson('POST', { periodStart, previewToken }, signal))
 
 /**
  * Module-level preview state: WHO the owner is previewing, not merely THAT

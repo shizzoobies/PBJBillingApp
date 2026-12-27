@@ -3255,3 +3255,47 @@ export interface FeatureRequestAttachment {
   createdAt: string
   uploadedBy: string
 }
+export type QboStatus = {
+  configured: boolean
+  connected: boolean
+  environment: 'sandbox' | 'production'
+  realmId: string | null
+  companyName: string | null
+  reconnectRequired: boolean
+}
+export type QboMapping = { employeeId: string; qboEmployeeId: string }
+export type QboEmployees = {
+  realmId: string
+  employees: { id: string; name: string; active: boolean }[]
+  people: { userId: string; name: string; active: boolean }[]
+  mappings: QboMapping[]
+}
+export type QboCustomerMapping = { clientId: string; qboCustomerId: string }
+export type QboCustomers = {
+  realmId: string
+  customers: { id: string; name: string; active: boolean }[]
+  clients: { clientId: string; name: string; active: boolean }[]
+  mappings: QboCustomerMapping[]
+}
+export type QboPreview = {
+  periodStart: string
+  periodEnd: string
+  previewToken: string | null
+  ready: boolean
+  skipped: { employeeId: string; name: string; appHours: number; reason: string }[]
+  issues: { code: string; message: string; employeeId?: string; date?: string; clientId?: string | null; clientName?: string }[]
+  rows: {
+    employeeId: string
+    name: string
+    qboEmployeeId: string | null
+    clientId: string | null
+    clientName: string
+    qboCustomerId: string | null
+    reason?: 'full_multi_client' | 'full_cross_period' | 'unassigned' | 'internal'
+    date: string
+    appHours: number
+    minutes: number
+    action: 'create' | 'update' | 'delete' | 'unchanged' | 'held'
+  }[]
+}
+export type QboSendResult = { created: number; updated: number; deleted: number; unchanged: number }

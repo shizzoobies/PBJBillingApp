@@ -2,7 +2,7 @@
 
 Written 2026-11-20 for the week after Thanksgiving. It belongs with `docs/plans/qbo-time-sync-2026-11.md` (the build plan for featreq-e01549db, "Send employee time entries to QuickBooks Online for payroll"). This document is only about Intuit's approval: what it is, what has to exist before you can pass it, every screen you will click through, and what happens after. Intuit's pages were re-read on 2026-11-20; section 9 lists what could not be confirmed.
 
-Nothing here is built or submitted yet.
+**December 1 update.** The local sandbox build and its current assessment answers are tracked in [the December submission worksheet](qbo-intuit-submission-2026-12.md). Use that worksheet for current evidence, open questions and the local credential location. The November answer examples below describe a design and require verification against the running app before submission.
 
 ## 1. The two-minute version
 

@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
 import { ChangePasswordCard } from '../components/ChangePasswordCard'
 import { SettingsNavigation } from '../components/SettingsNavigation'
+import { QboSettings } from '../components/QboSettings'
 import { EmailNotificationPrefsSection } from '../components/EmailNotificationPrefs'
 import { EngagementSectionsSection } from '../components/EngagementSectionsSection'
 import { QuestionnaireQuestionsSection } from '../components/QuestionnaireQuestionsSection'
@@ -56,7 +57,7 @@ import {
 
 export function SettingsPage() {
   const { hash } = useLocation()
-  const { ownerMode, sessionUser, setFirmSettings } = useAppContext()
+  const { ownerMode, previewMode, sessionUser, setFirmSettings } = useAppContext()
   const [settings, setSettings] = useState<FirmSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [savedFlash, setSavedFlash] = useState(false)
@@ -155,6 +156,7 @@ export function SettingsPage() {
           <BusinessSection settings={settings} onCommit={commit} />
         </> },
         { id: 'notifications', label: 'Notifications', content: <EmailNotificationPrefsSection /> },
+        ...(!previewMode ? [{ id: 'quickbooks', label: 'QuickBooks', content: <QboSettings /> }] : []),
         { id: 'security', label: 'Security', content: <>
           <AuthenticationSection />
           <SecuritySection />

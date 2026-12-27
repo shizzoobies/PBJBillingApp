@@ -20,6 +20,7 @@ import type { PayrollWeekRow, PayrollWeekState } from '../lib/api'
  */
 
 vi.mock('../lib/api', () => ({
+  fetchQboStatus: vi.fn(async () => ({ configured: false, connected: false })),
   fetchRateVersions: vi.fn(async () => ({ billRateVersions: [], costRateVersions: [] })),
   fetchPayrollWeekRequest: vi.fn(async () => null),
   markPayrollEntryRequest: vi.fn(),

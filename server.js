@@ -1,5 +1,8 @@
 import { servePbjPublicPage } from './lib/pbj-public-pages.js'
 import { handleFeedbackAttachmentRoute } from './lib/feedback-attachment-routes.js'
+import { createQboService } from './lib/qbo-sync.js'
+import { createQboStates, handleQboRoute } from './lib/qbo-routes.js'
+import { handleQboReviewPage } from './lib/qbo-review-pages.js'
 import { createAttachmentStorage } from './lib/feedback-storage.js'
 import { createReadStream, existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -439,6 +442,8 @@ const indexFile = path.join(distDir, 'index.html')
 // PORT=8080 for every container host, so the image never relies on this fallback.
 const port = Number(process.env.PORT || 4173)
 const appDataStore = new AppDataStore()
+const qboService = createQboService({ store: appDataStore, env: process.env })
+const qboStates = createQboStates()
 const feedbackStorage = createAttachmentStorage()
 // Pending-notes attach pass (featreq-b688e73c) runs from inside db/store.js
 // itself (read()'s guarded write-back, generateChecklistFromTemplate) as well
@@ -3958,6 +3963,12 @@ const server = createServer(async (request, response) => {
         return result
       }
     }
+
+    if (await handleQboReviewPage({ request, response, pathname: normalizedPath, env: process.env })) return
+
+    if (await handleQboRoute({ request, response, pathname: normalizedPath, url: requestUrl, service: qboService,
+      states: qboStates, requireSession, isCrossSiteOrigin, isJsonContentType, readJsonBody, sendJson,
+      maintenance: isMaintenanceMode() })) return
 
     if (await handleFeedbackAttachmentRoute({ request, response, pathname: normalizedPath, url: requestUrl,
       ledger: appDataStore.feedbackAttachments(), storage: feedbackStorage, requireSession, isCrossSiteOrigin, sendJson })) return
@@ -22273,7 +22284,8 @@ const esignaturesExpiryTimer = setInterval(() => void runPeriodicJob(esignatures
 // is broken. Idempotent — same value across reboots is a no-op.
 await appDataStore.applyOwnerBootstrapPassword()
 
-server.listen(port, '0.0.0.0', () => {
+const localQboReview = process.env.QBO_ENVIRONMENT === 'sandbox' && process.env.NODE_ENV !== 'production'
+server.listen(port, localQboReview ? '127.0.0.1' : '0.0.0.0', () => {
   console.log(`PBJ Strategic Accounting app listening on ${port}`)
 })
 

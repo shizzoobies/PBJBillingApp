@@ -65254,3 +65254,158 @@ describe('private client scope review history', () => {
     expect(ledger).toHaveLength(1)
   })
 })
+describe('private QuickBooks payroll storage', () => {
+  const realmId = 'sample-realm'
+  const periodStart = '2026-11-01'
+  const day = { realmId, periodStart, employeeId: 'staff', date: '2026-11-03', qboEmployeeId: '12' }
+  const baseRow = { ...day, providerId: null, minutes: 0, syncToken: null }
+  const intent = { action: 'create', requestId: 'sample-stable-request', targetMinutes: 54, qboEmployeeId: '12', providerId: null, syncToken: null }
+  const pending = { ...baseRow, intent }
+  const sent = { ...baseRow, providerId: 'saved-provider-id', minutes: 54, syncToken: '1', intent: null }
+
+  it('persists the pending intent independently, serializes retries and protects realm history from bulk writes', async () => {
+    const ledgerPath = path.join(projectRoot, 'tmp', 'qbo-payroll.json')
+    const original = existsSync(ledgerPath) ? await readFile(ledgerPath) : null
+    await rm(ledgerPath, { force: true })
+    onTestFinished(async () => {
+      if (original === null) await rm(ledgerPath, { force: true })
+      else await writeFile(ledgerPath, original)
+    })
+
+    const first = store.withQboLock(async (repo) => {
+      await repo.putConnection({ realmId, companyName: 'Synthetic company', encryptedTokens: 'ciphertext-fixture', reconnectRequired: false })
+      await repo.replaceMappings(realmId, [{ userId: 'staff', qboEmployeeId: '12', hourly: true }])
+      await repo.putLedger(pending)
+      const contents = JSON.parse(await readFile(ledgerPath, 'utf8'))
+      expect(contents.ledger).toEqual([pending])
+      throw new Error('simulated provider response loss')
+    })
+    const retry = store.withQboLock(async (repo) => {
+      expect(await repo.listLedger(realmId, periodStart)).toEqual([pending])
+      expect(await repo.listMappings(realmId)).toEqual([{ userId: 'staff', qboEmployeeId: '12', hourly: true }])
+      expect(await repo.listLedger('another-realm', periodStart)).toEqual([])
+      await repo.putLedger(sent)
+      await repo.putConnection(null)
+      await repo.replaceMappings('another-realm', [{ userId: 'staff', qboEmployeeId: '99' }])
+      expect(await repo.getConnection()).toBeNull()
+    })
+    await expect(first).rejects.toThrow('simulated provider response loss')
+    await retry
+
+    const workspace = await store.read()
+    expect(JSON.stringify(workspace)).not.toMatch(/ciphertext-fixture|saved-provider-id|sample-stable-request/)
+    await store.write(workspace)
+    await store.withQboLock(async (repo) => {
+      expect(await repo.listLedger(realmId, periodStart)).toEqual([sent])
+      expect(await repo.listMappings(realmId)).toEqual([{ userId: 'staff', qboEmployeeId: '12', hourly: true }])
+      expect(await repo.listMappings('another-realm')).toEqual([{ userId: 'staff', qboEmployeeId: '99' }])
+      await expect(repo.putLedger({ ...sent, clientId: 'client-a' })).rejects.toMatchObject({ status: 409 })
+      const internal = { ...sent, clientId: null, reason: 'internal', qboCustomerId: null }
+      await expect(repo.putLedger(internal)).rejects.toMatchObject({ status: 409 })
+      await expect(repo.putLedger({ ...sent, clientId: ' ' })).rejects.toMatchObject({ status: 400 })
+      expect(await repo.listCustomerMappings(realmId)).toEqual([])
+      await repo.replaceCustomerMappings(realmId, [{ clientId: 'client-a', qboCustomerId: '55' }])
+      expect(await repo.listCustomerMappings('another-realm')).toEqual([])
+      expect(await repo.listMappings(realmId)).toHaveLength(1)
+      await repo.putLedger({ ...sent, clientId: 'client-a', date: '2026-11-04' })
+      await repo.putLedger({ ...sent, clientId: 'client-b', date: '2026-11-04' })
+      await repo.putLedger({ ...internal, date: '2026-11-04' })
+      expect((await repo.listLedger(realmId, periodStart)).map((row) => row.clientId))
+        .toEqual([undefined, null, 'client-a', 'client-b'])
+    })
+  })
+
+  it('locks a PostgreSQL session without a transaction across the provider call', async () => {
+    const queries = []
+    const ledger = new Map()
+    const client = {
+      async query(statement, values = []) {
+        const sql = statement.trim()
+        queries.push(sql)
+        if (sql.startsWith('insert into qbo_time_sync')) {
+          ledger.set(values.slice(0, 5).join('/'), JSON.parse(values[5]))
+        }
+        const rows = sql.startsWith('select record from qbo_time_sync')
+          ? [...ledger.values()].filter((row) => row.realmId === values[0] && (!values[1] || row.periodStart === values[1]))
+            .map((record) => ({ record }))
+          : []
+        return { rows }
+      },
+      release: vi.fn(),
+    }
+    store.pool = { connect: async () => client }
+    await expect(store.withQboLock(async (repo) => {
+      await repo.putLedger(pending)
+      expect([...ledger.values()]).toEqual([pending])
+      throw new Error('synthetic ambiguous provider result')
+    })).rejects.toThrow('synthetic ambiguous provider result')
+    expect(queries.map((q) => q.split('\n')[0])).toEqual([
+      "set lock_timeout = '5s'", 'select pg_advisory_lock(hashtext($1))', 'reset lock_timeout',
+      'insert into qbo_time_sync (realm_id, period_start, employee_id, work_date, client_id, record)',
+      'select pg_advisory_unlock(hashtext($1))',
+    ])
+    expect(client.release).toHaveBeenCalledExactlyOnceWith(undefined)
+    await store.withQboLock(async (repo) => {
+      expect(await repo.listLedger(realmId, periodStart)).toEqual([pending])
+      await repo.putLedger(sent)
+    })
+    expect([...ledger.values()]).toEqual([sent])
+  })
+
+  it('returns the same fresh two-week payroll source in both backends', async () => {
+    const roster = [
+      { userId: 'staff', name: 'Eligible', active: true },
+      { userId: 'unlocked', name: 'Awaiting Approval', active: true },
+      { userId: 'former', name: 'Former', active: false },
+      { userId: 'emp-f27bbd2b', name: 'Known test account', active: true },
+    ]
+    const entries = [
+      { id: 'dup-a', employeeId: 'staff', clientId: 'client-a', date: '2026-11-04', minutes: 45, groupId: 'full', groupAllocation: 'full' },
+      { id: 'dup-b', employeeId: 'staff', clientId: 'client-b', date: '2026-11-04', minutes: 45, groupId: 'full', groupAllocation: 'full' },
+      { id: 'round', employeeId: 'staff', clientId: 'client-b', date: '2026-11-04', minutes: 9.5 },
+      { id: 'other-week', employeeId: 'staff', clientId: 'internal', isAdministrative: true, date: '2026-11-10', minutes: 30 },
+      { id: 'waiting', employeeId: 'unlocked', date: '2026-11-05', minutes: 61 },
+      { id: 'test-only', employeeId: 'emp-f27bbd2b', date: '2026-11-05', minutes: 99 },
+      { id: 'out-of-period', employeeId: 'staff', date: '2026-11-15', minutes: 99 },
+    ]
+    const weeks = [
+      { userId: 'staff', weekStart: periodStart, status: 'approved' },
+      { userId: 'staff', weekStart: '2026-11-08', status: 'paid' },
+      { userId: 'former', weekStart: periodStart, status: 'approved' },
+    ]
+    const stored = {
+      clients: [{ id: 'client-a', name: 'Active Client' }, { id: 'client-b', name: 'Archived Client', lifecycleStage: 'inactive' }],
+      employees: roster.filter((row) => row.active).map(({ userId, name }) => ({ id: userId, name })),
+      inactiveEmployees: roster.filter((row) => !row.active).map(({ userId, name }) => ({ id: userId, name })),
+      payrollWeekApprovals: weeks,
+      timeEntries: entries,
+    }
+    await writeFile(localDataPath, JSON.stringify(stored))
+    const source = await store.getQboPayrollSource(periodStart, '2026-11-15')
+    expect(source).toEqual({
+      periodStart, periodEnd: '2026-11-14', people: [
+        { userId: 'unlocked', name: 'Awaiting Approval', active: true, eligibility: 'not_ready', weeks: ['open', 'no_time'], weekLocks: [null, null], appHours: 1.02, days: [] },
+        { userId: 'staff', name: 'Eligible', active: true, eligibility: 'ready', weeks: ['approved', 'paid'], weekLocks: ['approved', 'paid'], appHours: 1.41,
+          days: [
+            { date: '2026-11-04', appHours: 0.91, minutes: 55, allocations: [
+              { clientId: 'client-b', appHours: 0.16, minutes: 10 },
+              { clientId: null, reason: 'full_multi_client', appHours: 0.75, minutes: 45 },
+            ] },
+            { date: '2026-11-10', appHours: 0.5, minutes: 30, allocations: [{ clientId: null, reason: 'internal', appHours: 0.5, minutes: 30 }] },
+          ] },
+        { userId: 'former', name: 'Former', active: false, eligibility: 'no_time', weeks: ['no_time', 'no_time'], weekLocks: ['approved', null], appHours: 0, days: [] },
+      ],
+    })
+    expect((await store.listQboPeople()).map((member) => member.userId)).toEqual(['unlocked', 'staff', 'former'])
+    expect(await store.listQboClients()).toEqual([
+      { clientId: 'client-a', name: 'Active Client', active: true },
+      { clientId: 'client-b', name: 'Archived Client', active: false },
+    ])
+    expect((await store.getQboPayrollSource(periodStart, '2026-11-14')).people[1]).toMatchObject({ eligibility: 'not_ended', days: [] })
+    await expect(store.getQboPayrollSource('2026-11-08')).rejects.toMatchObject({ status: 400 })
+    const query = vi.fn(async () => ({ rows: [{ roster, entries, weeks }] }))
+    store.pool = { query }
+    expect(await store.getQboPayrollSource(periodStart, '2026-11-15')).toEqual(source)
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('from payroll_week_approvals'), [periodStart, '2026-11-14', [periodStart, '2026-11-08']])
+  })
+})

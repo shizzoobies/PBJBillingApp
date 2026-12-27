@@ -39,6 +39,8 @@ import {
   signatureFields,
 } from '../lib/payroll-week-approvals.js'
 import { addDaysIso, isRealDate, sundayOf } from '../lib/payroll-week-checks.js'
+import { buildQboPayrollSource, qboPayrollPeriod, qboPeople } from '../lib/qbo-payroll-source.js'
+import { QBO_PAYROLL_TABLES_SQL, withQboFileLock, withQboSqlLock } from '../lib/qbo-payroll-store.js'
 import { isPayrollTestNotice, PAYROLL_TEST_EMPLOYEE_IDS, withPayrollReviewLink } from '../lib/payroll-review-notices.js'
 import {
   LOCKED_STATUSES,
@@ -318,6 +320,7 @@ const projectRoot = path.dirname(__dirname)
 const seedDataPath = path.join(projectRoot, 'prototype-data.json')
 const localDataPath = path.join(projectRoot, 'tmp', 'app-data.json')
 const localAuthPath = path.join(projectRoot, 'tmp', 'auth-state.json')
+const localQboPayrollPath = path.join(projectRoot, 'tmp', 'qbo-payroll.json')
 const localFeatureRequestsPath = path.join(projectRoot, 'tmp', 'feature-requests.json')
 const localFeedbackLedgerPath = path.join(projectRoot, 'tmp', 'feedback-attachments.json')
 const localClientScopeReviewPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
@@ -6884,6 +6887,7 @@ export class AppDataStore {
 
   async initialize() {
     if (this.pool) {
+      await this.pool.query(QBO_PAYROLL_TABLES_SQL)
       await this.pool.query(`
         create table if not exists client_billing_history (
           revision bigserial primary key, client_id text not null, effective_period text not null,
@@ -37250,6 +37254,76 @@ export class AppDataStore {
       row.history = [...(Array.isArray(row.history) ? row.history : []), record]
       row.updatedAt = nowIso()
       return { changed: true, result: { row: mapPayrollWeekRow(row) } }
+    })
+  }
+
+  /** Private QuickBooks records. The service calls this after its owner check. */
+  async withQboLock(work) {
+    const getSource = (periodStart, runner) => this._getQboPayrollSource(periodStart, runner, firmToday())
+    if (this.pool) return withQboSqlLock(this.pool, work, getSource)
+    return enqueueFileOperation(localQboPayrollPath, () => withQboFileLock(localQboPayrollPath, work, getSource))
+  }
+
+  async listQboPeople() {
+    if (this.pool) {
+      const { rows } = await this.pool.query('select id as "userId", name, (inactive_at is null) as active from users')
+      return qboPeople(rows)
+    }
+    const data = await readJson(localDataPath)
+    return qboPeople(this._fileQboRoster(data))
+  }
+
+  async listQboClients() {
+    const clients = this.pool
+      ? (await this.pool.query('select id, name, lifecycle_stage as "lifecycleStage" from clients')).rows
+      : ((await readJson(localDataPath)).clients ?? [])
+    return clients.map(({ id, name, lifecycleStage }) => ({
+      clientId: id, name, active: (lifecycleStage ?? 'active') === 'active',
+    })).sort((a, b) => a.name.localeCompare(b.name) || a.clientId.localeCompare(b.clientId))
+  }
+
+  _fileQboRoster(data) {
+    return [
+      ...(data.employees ?? []).map(({ id, name }) => ({ userId: id, name, active: true })),
+      ...(data.inactiveEmployees ?? []).map(({ id, name }) => ({ userId: id, name, active: false })),
+    ]
+  }
+
+  async getQboPayrollSource(periodStart, today = firmToday()) {
+    return this._getQboPayrollSource(periodStart, this.pool, today)
+  }
+
+  async _getQboPayrollSource(periodStart, runner, today) {
+    const period = qboPayrollPeriod(periodStart)
+    if (runner) {
+      // One MVCC statement: a reopening or change in another connection cannot
+      // make this read mix old week approvals with newly edited time.
+      const { rows } = await runner.query(`
+        select
+          coalesce((select jsonb_agg(jsonb_build_object(
+            'userId', u.id, 'name', u.name, 'active', u.inactive_at is null
+          )) from users u), '[]'::jsonb) as roster,
+          coalesce((select jsonb_agg(jsonb_build_object(
+            'id', t.id, 'employeeId', t.user_id, 'date', to_char(t.entry_date, 'YYYY-MM-DD'),
+            'minutes', t.minutes, 'groupId', t.group_id, 'groupAllocation', t.group_allocation,
+            'clientId', t.client_id, 'isAdministrative', t.is_administrative
+          )) from time_entries t where t.entry_date between $1::date and $2::date
+            or (t.group_allocation = 'full' and t.group_id is not null and exists (
+              select 1 from time_entries in_period
+              where in_period.user_id = t.user_id and in_period.group_id = t.group_id
+                and in_period.group_allocation = 'full'
+                and in_period.entry_date between $1::date and $2::date
+            ))), '[]'::jsonb) as entries,
+          coalesce((select jsonb_agg(jsonb_build_object(
+            'userId', w.user_id, 'weekStart', to_char(w.week_start, 'YYYY-MM-DD'), 'status', w.status
+          )) from payroll_week_approvals w where w.week_start = any($3::date[])), '[]'::jsonb) as weeks
+      `, [period.start, period.end, period.weekStarts])
+      return buildQboPayrollSource({ period, ...rows[0], today })
+    }
+    const data = await readJson(localDataPath)
+    return buildQboPayrollSource({
+      period, roster: this._fileQboRoster(data), entries: data.timeEntries ?? [],
+      weeks: data.payrollWeekApprovals ?? [], today,
     })
   }
 

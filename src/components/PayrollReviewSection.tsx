@@ -47,6 +47,7 @@ import {
   type PayrollWeekState,
 } from '../lib/api'
 import { PrintHeader } from './PrintHeader'
+import { QboPayroll } from './QboPayroll'
 import { ApproveWeekBar, type WeekApprovalView } from './PayrollApproveWeek'
 import { displayHours, duplicateFullSliceIds, sumDisplayHours, sumPersonCosts } from '../lib/payrollAggregation'
 import {
@@ -1132,6 +1133,8 @@ export function PayrollReviewSection({
           }}
         />
       ) : null}
+
+      {showPaycheck && <QboPayroll periodStart={period.start} />}
 
       <ul className="payroll-review-status" aria-label="Who is in this week">
         {weeks.map((week) => (

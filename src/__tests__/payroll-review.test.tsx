@@ -35,6 +35,7 @@ import type { AppContextValue } from '../AppContext'
  */
 
 vi.mock('../lib/api', () => ({
+  fetchQboStatus: vi.fn(async () => ({ configured: false, connected: false })),
   fetchRateVersions: vi.fn(async () => ({ billRateVersions: [], costRateVersions: [] })),
   // Ship 2's read: null = an older server, so the screen stays read-only (ship 1).
   fetchPayrollWeekRequest: vi.fn(async () => null),
