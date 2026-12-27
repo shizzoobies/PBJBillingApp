@@ -150,6 +150,12 @@ function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   return fetch(input, { ...init, headers })
 }
 
+export async function fetchPracticeManager(signal: AbortSignal): Promise<import('./practice').Practice> {
+  const response = await apiFetch('/api/assistant/practice-manager', { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error('Could not load Practice Manager.')
+  return response.json()
+}
+
 type ScopeReviewClient = { clientId: string; name: string }
 
 export type ClientScopeReviewRoster = {

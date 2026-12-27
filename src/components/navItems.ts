@@ -15,6 +15,7 @@ import {
   Handshake,
   Kanban,
   LayoutDashboard,
+  Sparkles,
   ListChecks,
   Megaphone,
   Receipt,
@@ -44,6 +45,7 @@ export type NavSection = {
   items: NavItem[]
 }
 
+const PRACTICE: NavItem = { to: '/practice-manager', label: 'Practice Manager', icon: Sparkles, ownerOnly: true }
 const DASHBOARD: NavItem = { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }
 const TIME: NavItem = { to: '/time', label: 'Time', icon: Clock3 }
 const TIMESHEET: NavItem = { to: '/timesheet', label: 'Timesheet', icon: CalendarRange }
@@ -122,6 +124,7 @@ const SETTINGS: NavItem = { to: '/settings', label: 'Settings', icon: Settings, 
  */
 export const navItems: NavItem[] = [
   DASHBOARD,
+  PRACTICE,
   TIME,
   TIMESHEET,
   TIME_APPROVALS,
@@ -157,7 +160,7 @@ export const navItems: NavItem[] = [
  * once and the two views cannot drift apart.
  */
 export const navSections: NavSection[] = [
-  { items: [DASHBOARD] },
+  { items: [DASHBOARD, PRACTICE] },
   // Engagements: winning new work (Proposals), the engagement letter each Won
   // proposal drafts (Engagements), and the saved letters sent to clients (Letters).
   { label: 'Engagements', items: [PROPOSALS, ENGAGEMENTS, LETTERS] },

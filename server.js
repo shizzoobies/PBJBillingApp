@@ -118,6 +118,7 @@ import {
   SPITBALL_CONTEXT_CAPS,
 } from './lib/assistant.js'
 import { createPendingActionStore } from './lib/pending-actions.js'
+import { readPractice, practiceBrief } from './lib/practice-manager.js'
 import { capacity, clientProfitability, deadlines, timeSummary } from './lib/firm-analytics.js'
 import { buildMemoryDigest, safeEqual, verifyElevenLabsSignature } from './lib/voice.js'
 import { canLogEmployeeReview, isEmployeeReview, payrollOnlyReviewEntry } from './lib/employee-review-time.js'
@@ -1145,6 +1146,15 @@ async function isKnownTeamMemberId(userId) {
 // Read-only analytics tools handed to the assistant loop (Phase 4, Track A).
 // Each fills sensible date defaults the model omitted, then calls a pure
 // aggregator in lib/firm-analytics.js. All owner-only via the chat endpoint.
+function ownerPractice() {
+  return readPractice(appDataStore, firmToday(), () => loadRateVersions({ user: { role: 'owner' } }))
+}
+
+function practiceAllowed(request, url) {
+  return !request.headers['x-preview-mode'] && !request.headers['x-preview-as'] &&
+    !url.searchParams.has('previewAs') && !isCrossSiteOrigin(request)
+}
+
 function assistantReadTools() {
   return {
     get_client_profitability: async (input) => {
@@ -4003,6 +4013,17 @@ const server = createServer(async (request, response) => {
     // tool-use loop in lib/assistant.js, and returns the final text plus any
     // feature-request draft awaiting the owner's confirmation. The Anthropic
     // API key lives server-side only — the browser never sees it.
+    if (normalizedPath === '/api/assistant/practice-manager' && request.method === 'GET') {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || !practiceAllowed(request, requestUrl)) {
+        sendJson(response, 403, { error: 'Practice Manager requires an owner outside staff preview.' })
+        return
+      }
+      sendJson(response, 200, await ownerPractice(), { 'Cache-Control': 'private, no-store' })
+      return
+    }
+
     if (normalizedPath === '/api/assistant/chat' && request.method === 'POST') {
       const session = await requireSession(request, response)
       if (!session) return
@@ -4068,7 +4089,12 @@ const server = createServer(async (request, response) => {
           {
             getSnapshot: async () => buildWorkspaceSnapshot(await appDataStore.read()),
             getUsagePatterns: async () => detectUsagePatterns(await appDataStore.read()),
-            readTools: assistantReadTools(),
+            readTools: {
+              ...assistantReadTools(),
+              ...(practiceAllowed(request, requestUrl) && {
+                get_practice_manager: async input => practiceBrief(await ownerPractice(), input),
+              }),
+            },
           },
           (delta) => sendEvent({ type: 'delta', text: delta }),
         )

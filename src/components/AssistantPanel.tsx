@@ -70,6 +70,18 @@ export function AssistantPanel({ tools }: { tools?: HTMLElement | null } = {}) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
 
+  useEffect(() => {
+    const openPractice = (event: Event) => {
+      const prompt = (event as CustomEvent).detail
+      if (typeof prompt !== 'string') return
+      setOpen(true)
+      setInput(current => current || prompt)
+      inputRef.current?.focus()
+    }
+    window.addEventListener('pbj:practice-question', openPractice)
+    return () => window.removeEventListener('pbj:practice-question', openPractice)
+  }, [])
+
   // --- Voice (ElevenLabs) ---
   const [voiceError, setVoiceError] = useState('')
   const [voiceConnecting, setVoiceConnecting] = useState(false)

@@ -188,6 +188,7 @@ import { ActiveChecklistsBoardPage } from './pages/ActiveChecklistsBoardPage'
 import { CaseDetailPage } from './pages/CaseDetailPage'
 import { ChecklistsPage } from './pages/ChecklistsPage'
 import { DelayedPage } from './pages/DelayedPage'
+import { PracticeManagerPage } from './pages/PracticeManagerPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { ClientDetailPage } from './pages/ClientDetailPage'
 import { ClientRecapPage } from './pages/ClientRecapPage'
@@ -4623,6 +4624,7 @@ function RoleAwareRoutes({ ownerMode }: { ownerMode: boolean }) {
   const { previewMode, effectiveUser } = useAppContext()
   useEffect(() => {
     const ownerOnly = [
+      '/practice-manager',
       '/time-approvals',
       '/proposals',
       '/engagements',
@@ -4653,6 +4655,7 @@ function RoleAwareRoutes({ ownerMode }: { ownerMode: boolean }) {
       <Route element={<AppLayout />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/practice-manager" element={<OwnerOnly ownerMode={ownerMode}><PracticeManagerPage /></OwnerOnly>} />
         <Route path="/time" element={<TimePage />} />
         <Route path="/timesheet" element={<TimesheetPage />} />
         <Route

@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { showMePath } from '../lib/practice'
 import { FeedbackAttachments } from '../components/FeedbackAttachments'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import {
@@ -539,6 +541,7 @@ function OwnerUpdatesPage() {
 
   const renderCard = (item: FeatureRequest) => {
     const closed = CLOSED_STATUSES.has(item.status)
+    const showMe = showMePath(item)
     const refine = refineState[item.id]
     const walkthrough = walkthroughState[item.id]
     const walkthroughText = walkthrough?.text ?? item.walkthrough ?? null
@@ -652,6 +655,7 @@ function OwnerUpdatesPage() {
 
               {item.status === 'shipped' ? (
                 <>
+                  {showMe && <Link className="updates-walkthrough-button" to={showMe}>Show me</Link>}
                   <button
                     type="button"
                     className="updates-approve-button"

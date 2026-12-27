@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-27. AI Practice Manager, local review only.** See [plan](plans/practice-manager-dec27.md). No deployment or QuickBooks sends. Alex wants an Updates ticket for each new feature going forward. Include plain-language walkthrough notes and a Show me destination, then mark Shipped only after live verification.
+
 **2026-12-27. QuickBooks client matching.** Settings shows the PBJ client directory below employee links. Choose a customer on a client row, then Save customer links. Payroll sending remains blocked. See docs/plans/qbo-client-visibility-dec27.md.
 
 **2026-12-27. QuickBooks production setup.** Intuit approved the assessment. Alex authorized the three private tables, credentials and owner connection with preview only. See [the rollout plan](plans/qbo-production-dec27.md). Keep all production time writes blocked until a separate pilot approval. The employee deactivation branch is separate.
@@ -1927,6 +1929,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-27. AI Practice Manager.** Five In Progress tickets for local review. Daily briefing featreq-749a5201, profitability featreq-86046d98, scope featreq-c4e1701d, pricing featreq-8826cf52, payroll featreq-f8091978. Preserve each Show me line in developer notes. The Shipped card opens its exact view. Extend the safe destination list when adding new destinations. No production app changes.
 
 **2026-12-27. Client visibility.** A filtered dropdown hid matching client names until opened. Show names and current links directly, with a searchable QuickBooks chooser covering the full directory. No API or schema changes. Verify with fictional saves only.
 

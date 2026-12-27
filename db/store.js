@@ -14565,6 +14565,31 @@ export class AppDataStore {
     return rows.filter(row => row.clientId === clientId)
   }
 
+  // Only the latest saved comparison per client. Keep private notes and
+  // prospect details out of the practice summary on both backends.
+  async listPracticeScopes() {
+    const rows = this.pool
+      ? (await this.pool.query(`
+          select distinct on (client_id) client_id as "clientId",
+            original->'lines' as before, current_scope->'lines' as after,
+            original->'inputs'->'transactions' as prior, current_scope->'inputs'->'transactions' as current_count
+          from client_scope_comparisons order by client_id, sequence desc
+        `)).rows
+      : (existsSync(localScopeComparisonsPath) ? await readJson(localScopeComparisonsPath) : [])
+    const latest = new Map()
+    for (const row of rows) {
+      if (latest.has(row.clientId)) continue
+      latest.set(row.clientId, {
+        clientId: row.clientId,
+        before: row.before ?? row.original?.lines ?? [],
+        after: row.after ?? row.current?.lines ?? [],
+        prior: row.prior ?? row.original?.inputs?.transactions ?? null,
+        current: row.current_count ?? row.current?.inputs?.transactions ?? null,
+      })
+    }
+    return [...latest.values()]
+  }
+
   async getClientScopeComparisons(clientId) {
     return this._scopeComparisonsFor(clientId, this.pool)
   }
