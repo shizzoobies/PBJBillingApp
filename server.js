@@ -4121,7 +4121,7 @@ const server = createServer(async (request, response) => {
               ...assistantReadTools(),
               ...(practiceAllowed(request, requestUrl) && {
                 get_practice_manager: async input => {
-                  if (input?.focus === 'review') {
+                  if (input?.focus === 'review' || input?.focus === 'receivables') {
                     const today = firmToday()
                     return deskBrief(await readDesk(appDataStore,input.focus,input.month || today.slice(0,7),today),input)
                   }

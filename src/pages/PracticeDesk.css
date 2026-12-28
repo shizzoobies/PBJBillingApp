@@ -15,11 +15,19 @@
 .pd-record summary span:last-of-type { color:var(--ink); display:block; }
 .pd-action { background:#faf6f9; padding:1rem; border-radius:var(--radius); }
 .pd-history p { white-space:pre-wrap; }
-.pd-fields { display:grid; gap:.65rem; }
+.pd-fields, .pd-ages, .pd-totals { display:grid; gap:.65rem; }
 .pd-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); }
+.pd-ages, .pd-totals { grid-template-columns:repeat(2,minmax(0,1fr)); font-size:.86rem; }
+.pd-totals strong { display:block; font-size:clamp(1.15rem,2.1vw,1.6rem); margin-top:.2rem; }
 .pd-queue { display:flex; flex-wrap:wrap; gap:.4rem; }
-.pd-queue button { border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:.7rem .55rem; border-radius:.65rem; font:inherit; }
-.pd-queue button[aria-pressed=true] { color:white; background:var(--plum); }
+.pd-queue button, .pd-ages button { border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:.7rem .55rem; border-radius:.65rem; font:inherit; }
+.pd-queue button[aria-pressed=true], .pd-ages button[aria-pressed=true] { color:white; background:var(--plum); }
+.pd-ages strong { display:block; padding-top:.25rem; font-size:.98rem; }
 @media(min-width:700px) {
+  .pd-ages { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .pd-totals { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .pd-record summary span:last-of-type { float:right; margin-inline-start:1rem; }
+}
+@media(min-width:1180px) {
+  .pd-ages { grid-template-columns:repeat(auto-fit,minmax(7rem,1fr)); }
 }

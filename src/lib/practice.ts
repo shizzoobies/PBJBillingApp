@@ -1,10 +1,10 @@
 import type { FeatureRequest } from './types'
 
-export const views = ['today', 'profitability', 'scope', 'pricing', 'payroll', 'review'] as const
+export const views = ['today', 'profitability', 'scope', 'pricing', 'payroll', 'review', 'receivables'] as const
 export type View = typeof views[number]
 export function showMePath(item: Pick<FeatureRequest, 'status' | 'devNotes'>) {
   if (item.status !== 'shipped') return null
-  return item.devNotes?.match(/^Show me (\/practice-manager\?view=(?:today|profitability|scope|pricing|payroll|review))\r?$/m)?.[1] ?? null
+  return item.devNotes?.match(/^Show me (\/practice-manager\?view=(?:today|profitability|scope|pricing|payroll|review|receivables))\r?$/m)?.[1] ?? null
 }
 
 type Month = { month: string; hours: number; estimate: number | null; revenue: number; cost: number; incomplete: boolean }

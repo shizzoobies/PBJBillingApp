@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-28. Accounts Receivable, release 2.** Follow Bookkeeping Review 36e822f1. Verify the AR page and production totals before marking featreq-17fdcf04 Shipped. Keep QuickBooks preview-only. These owner workflows do not send emails or change independent invoice settings.
+
 **2026-12-28. Bookkeeping Review, release 1.** Approved with one private owner history table. Verify featreq-45a2e4b1 live before marking Shipped. Accounts Receivable stays local until the first release passes. Keep QuickBooks sends and automatic emails off. See [plan](plans/practice-review-ar-dec28.md).
 
 **2026-12-27. AI Practice Manager, local review only.** See [plan](plans/practice-manager-dec27.md). No deployment or QuickBooks sends. Alex wants an Updates ticket for each new feature going forward. Include plain-language walkthrough notes and a Show me destination, then mark Shipped only after live verification.
@@ -1931,6 +1933,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-28. Accounts Receivable.** Uses PBJ invoices for aging and 30-day forecasts. Promises and follow-ups use the private owner history table. Reminder text is draft-only. No changes to payroll or mail jobs.
 
 **2026-12-28. Bookkeeping Review.** Client and month review, optional in-browser ledger comparison, private draft adjustments and staff questions. No raw ledger lines in storage or the assistant.
 

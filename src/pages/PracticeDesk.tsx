@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RefreshCw, Sparkles } from 'lucide-react'
 import { fetchPracticeDesk, savePracticeDecision } from '../lib/api'
-import type { Desk, DeskView, HistoryItem, Review } from '../lib/desk'
+import type { Bill, Desk, DeskView, HistoryItem, Receivables, Review } from '../lib/desk'
 import { analyzeLedger, sampleLedger, type Finding } from '../lib/ledgerReview'
 import './PracticeDesk.css'
 
@@ -27,17 +27,20 @@ function History({ events }: { events: HistoryItem[] }) {
   </li>)}</ol>
 }
 
-function RecordAction({ data, subject, topic, refresh, flag }: {
-  data: Desk; subject: string; topic: string; refresh: Refresh; flag?: Finding
+function RecordAction({ data, subject, topic, refresh, bill, flag }: {
+  data: Desk; subject: string; topic: string; refresh: Refresh; bill?: Bill; flag?: Finding
 }) {
   const history = data.events.filter(e=>e.subject === subject && e.topic === topic)
   const head = history[0]
-  const actions = ['Reviewed','Ask staff','Needs adjustment','Dismissed','Reopened']
+  const actions = bill ? ['Note','Follow-up','Promise',bill.held ? 'Clear hold' : 'Hold',
+    ...(bill.next ? ['Complete follow-up'] : []), ...(bill.promise ? ['Clear promise'] : [])] :
+    ['Reviewed','Ask staff','Needs adjustment','Dismissed','Reopened']
   const [status,setStatus] = useState(actions[0])
   const [draft,setDraft] = useState('')
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const journal = status === 'Needs adjustment'
+  const promise = status === 'Promise'
   const entry = flag?.entry
   return <div className="pd-action">
     {head && <div role="status"><strong>{head.status}</strong> · Saved in owner history</div>}
@@ -50,8 +53,8 @@ function RecordAction({ data, subject, topic, refresh, flag }: {
       setError('')
       try {
         await savePracticeDecision({ view:data.view, subject, topic, previous:head?.id ?? '', status, note:field('note'),
-          ...(flag && {label:flag.title}),
-          ...(journal && {amount:Math.round(Number(field('amount'))*100)}),
+          ...(flag && {label:flag.title}), ...(bill && {balance:bill.balance}), ...((promise || status === 'Follow-up') && {date:field('date')}),
+          ...((promise || journal) && {amount:Math.round(Number(field('amount'))*100)}),
           ...(journal && {debit:field('debit'),credit:field('credit')}) })
         setStatus(actions[0])
         setDraft('')
@@ -60,21 +63,23 @@ function RecordAction({ data, subject, topic, refresh, flag }: {
       finally { setBusy(false) }
     }}>
       <div className="pd-fields">
-        <label>Review decision<select value={status} onChange={e=>{
+        <label>{bill ? 'Next action' : 'Review decision'}<select value={status} onChange={e=>{
             setStatus(e.target.value)
             setError('')
             if (e.target.value === 'Ask staff' && !draft && flag) setDraft(flag.question)
           }}>
           {actions.map(a=><option key={a}>{a}</option>)}</select></label>
+        {(promise || status === 'Follow-up') && <label>{promise ? 'Promised date' : 'Follow-up date'}<input type="date" name="date" required/></label>}
         {journal && <><label>Debit account<input name="debit" maxLength={100} defaultValue={entry?.debit} required/></label>
           <label>Credit account<input name="credit" maxLength={100} defaultValue={entry?.credit} required/></label></>}
-        {journal && <label>Each side ($)<input name="amount" type="number" required min=".01" step=".01"
-          max={999999999.99} defaultValue={entry && entry.amount/100}/></label>}
+        {(journal || promise) && <label>{journal ? 'Each side ($)' : 'Promised ($)'}<input name="amount" type="number" required min=".01" step=".01"
+          max={bill ? bill.balance/100 : 999999999.99} defaultValue={bill ? bill.balance/100 : entry && entry.amount/100}/></label>}
       </div>
       {journal && <small>{entry && 'Suggested reclassification from prior coding. Verify both accounts. '}The same amount goes on both sides. No entry will post.</small>}
+      {status === 'Hold' && <small>This stops drafts here only. Existing invoice settings do not change.</small>}
       <label>{status === 'Ask staff' ? 'Question for staff (draft only)' : journal ? 'Reason and supporting reference' : 'Owner note'}
         <textarea name="note" value={draft} onChange={e=>setDraft(e.target.value)} rows={2}
-          required={journal || status === 'Ask staff'} maxLength={1000} placeholder="Only include details you want saved in history."/>
+          required={journal || status === 'Ask staff' || status === 'Note'} maxLength={1000} placeholder="Only include details you want saved in history."/>
       </label>
       {error && <p className="pm-warn" role="alert">{error}</p>}
       <button className="ghost-action" disabled={busy}>{busy ? 'Saving...' : journal ? 'Save draft entry' : 'Save to history'}</button>
@@ -193,6 +198,75 @@ function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh
   </>
 }
 
+const buckets = ['All open','Current','1 to 30 days','31 to 60 days','61 to 90 days','Over 90 days','No due date']
+const age = (days: number | null) => days === null ? 6 : days <= 0 ? 1 : days <= 30 ? 2 : days <= 60 ? 3 : days <= 90 ? 4 : 5
+const total = (rows: Bill[], key: 'balance'|'forecast' = 'balance') => money(rows.reduce((n,r)=>n+r[key],0))
+
+function Reminder({ bill }: { bill: Bill }) {
+  const [status,setStatus] = useState('')
+  const draft = useRef<HTMLTextAreaElement>(null)
+  return <details className="pd-record"><summary>Draft a reminder</summary>
+    <label>Review before copying<textarea ref={draft} rows={6} onChange={()=>setStatus('')}
+      defaultValue={'Hello,\n\nCould you confirm the payment status of invoice '+bill.number+' for '+money(bill.balance)+', due '+date(bill.due)+'? If payment is already on its way, please let us know. Thank you!\n\nPB&J Strategic Accounting'}/></label>
+    <div className="pm-tools">
+      <button className="ghost-action" onClick={async ()=>{
+        try { await navigator.clipboard.writeText(draft.current!.value);setStatus('Copied. Nothing was sent.') }
+        catch { draft.current?.select();setStatus('Select and copy the text manually.') }
+      }}>Copy draft</button>
+      <Ask label="Ask for another draft" prompt={'For accounts receivable, check '+bill.name+' invoice '+bill.number+'. If eligible, draft a friendly reminder only. Do not send.'}/>
+    </div><small role="status">{status}</small>
+  </details>
+}
+
+function Collections({ data, refresh }: { data: Receivables; refresh: Refresh }) {
+  const [bucket,setBucket] = useState(0)
+  const [search,setSearch] = useState('')
+  const rows = data.rows
+  const filtered = rows.filter(r=>(!bucket || age(r.days) === bucket) && (r.name+' '+r.number).toLowerCase().includes(search.trim().toLowerCase()))
+  const past = rows.filter(r=>(r.days ?? 0)>0)
+  const archived = data.events.filter(e=>!rows.some(r=>r.id===e.subject))
+  return <>
+    <section className="pm-lead">
+      <h2>Accounts Receivable</h2>
+      <p>PB&amp;J invoices · {date(data.today)} · Whole firm</p>
+      <div className="pd-totals">{[['Open',total(rows)],['Past due',total(past)],['Clearing separately',money(data.clearing)],['Next 30 days',total(rows,'forecast')]].map(([label,value])=>
+        <div key={label}>{label}<strong>{value}</strong></div>)}</div>
+      <small>Estimate uses active promises or the median payment delay from 3 to 12 paid invoices. Excludes holds, exceptions, missed promises and dates outside the next 30 days.</small>
+    </section>
+    <section className="pm-box">
+      <div className="pm-header"><h2>Weekly follow-up</h2>
+        <Ask label="Ask for a weekly briefing" prompt="For accounts receivable, summarize this week's priorities, missed promises and 30-day forecast. Respect holds and reminder restrictions. Draft only."/></div>
+      <p>{rows.filter(r=>r.priority===0).length} to verify · {rows.filter(r=>r.missed).length} missed promises · {rows.filter(r=>r.next && r.next<=data.today).length} follow-ups due. No emails are sent or scheduled here. Existing invoice automation is separate.</p>
+      <div className="pd-ages" role="group" aria-label="Filter by days past due">{buckets.map((label,i)=>{
+        const group = rows.filter(r=>!i || age(r.days)===i)
+        if (i===6 && !group.length && bucket!==6) return null
+        return <button key={label} aria-pressed={bucket===i} onClick={()=>setBucket(i)}>{label}<strong>{total(group)}</strong></button>
+      })}</div>
+      <div className="pm-tools"><input className="input" aria-label="Find client or invoice" type="search" value={search} placeholder="Find client or invoice" onChange={e=>setSearch(e.target.value)}/>
+        <small role="status">{filtered.length} of {rows.length} invoices · {total(filtered)} · Priority order</small></div>
+      {!filtered.length && <p>{rows.length ? 'No matches. Clear the search and select All open.' : 'No open invoices.'}</p>}
+      {filtered.map(r=><details key={r.id} className="pd-record">
+        <summary><span>{r.name} · #{r.number}</span> <span>{money(r.balance)} · {r.reason}</span>
+          <small>Due {date(r.due)} {r.days !== null && r.days>0 ? ' · '+r.days+' days overdue' : ''}{r.next && ' · Follow up '+date(r.next)}
+            {r.promise && ' · Promised '+money(r.promise.amount)+' by '+date(r.promise.date)}</small>
+        </summary>
+        <div className="pm-split">
+          <div className="pm-detail">
+            <h3>Payment pattern</h3>
+            <p>{r.paid ? r.late+' of '+r.paid+' payments late. Median payment '+(r.median ? Math.abs(r.median)+' days '+(r.median>0?'late':'early') : 'on the due date')+'.' : 'No paid invoice history.'}</p>
+            <p>{r.forecast ? money(r.forecast)+' estimated by '+date(r.projected)+(r.promise?' from promise.':' from history.') : 'Excluded from the 30-day estimate.'}</p>
+            <small>{r.lastReminder ? 'Last reminder '+date(r.lastReminder) : 'No reminder recorded'}</small>
+            <Link to={'/invoices?period='+encodeURIComponent(r.period)}>Open invoice month</Link>
+            {r.block ? <p>Draft unavailable. {r.block}</p> : <Reminder key={[r.number,r.due,r.balance,r.name].join('|')} bill={r}/>}
+          </div>
+          <RecordAction data={data} subject={r.id} topic="invoice" bill={r} refresh={refresh}/>
+        </div>
+      </details>)}
+      {!!archived.length && <details><summary>History outside the open list</summary><History events={archived}/></details>}
+    </section>
+  </>
+}
+
 export function PracticeDesk({ view }: { view: DeskView }) {
   const [month,setMonth] = useState('')
   const [data,setData] = useState<Desk>()
@@ -212,5 +286,6 @@ export function PracticeDesk({ view }: { view: DeskView }) {
     {error && <p role="alert">{error} <button className="link-button" onClick={()=>{setMonth('');refresh()}}>Retry current month</button></p>}
     {!data && !error && <p role="status">Loading owner records...</p>}
     {data?.view === 'review' && <Packet data={data} refresh={refresh} changeMonth={m=>{setData(undefined);setMonth(m);setError('')}}/>}
+    {data?.view === 'receivables' && <Collections data={data} refresh={refresh}/>}
   </div>
 }

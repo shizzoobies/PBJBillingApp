@@ -6,7 +6,7 @@ import { views, type Account, type Practice, type View } from '../lib/practice'
 import './PracticeManager.css'
 import { PracticeDesk } from './PracticeDesk'
 
-const names = { today: 'Today', profitability: 'Profitability', scope: 'Scope', pricing: 'Pricing', payroll: 'Payroll', review: 'Bookkeeping Review' }
+const names = { today: 'Today', profitability: 'Profitability', scope: 'Scope', pricing: 'Pricing', payroll: 'Payroll', review: 'Bookkeeping Review', receivables: 'Accounts Receivable' }
 const prompts = {
   today: 'Give me my daily briefing. What are the three most important things to follow up on today and why?',
   profitability: 'Which clients need a closer look at their realized rate or labor margin? Show missing cost coverage separately.',
@@ -127,7 +127,7 @@ function ClientDetails({ client: c, months, view }: { client: Account; months: s
   </details>
 }
 
-function Clients({ data, view }: { data: Practice; view: Exclude<View, 'payroll' | 'today' | 'review'> }) {
+function Clients({ data, view }: { data: Practice; view: Exclude<View, 'payroll' | 'today' | 'review' | 'receivables'> }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const isPricing = view === 'pricing'
@@ -157,7 +157,7 @@ export function PracticeManagerPage() {
   const [data, setData] = useState<Practice | null>(null)
   const [error, setError] = useState(false)
   const [reload, setReload] = useState(0)
-  const desk = view === 'review'
+  const desk = view === 'review' || view === 'receivables'
   useEffect(() => {
     if (desk) return
     const controller = new AbortController()
