@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-28. Bookkeeping Review, release 1.** Approved with one private owner history table. Verify featreq-45a2e4b1 live before marking Shipped. Accounts Receivable stays local until the first release passes. Keep QuickBooks sends and automatic emails off. See [plan](plans/practice-review-ar-dec28.md).
+
 **2026-12-27. AI Practice Manager, local review only.** See [plan](plans/practice-manager-dec27.md). No deployment or QuickBooks sends. Alex wants an Updates ticket for each new feature going forward. Include plain-language walkthrough notes and a Show me destination, then mark Shipped only after live verification.
 
 **2026-12-27. QuickBooks client matching.** Settings shows the PBJ client directory below employee links. Choose a customer on a client row, then Save customer links. Payroll sending remains blocked. See docs/plans/qbo-client-visibility-dec27.md.
@@ -1929,6 +1931,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-28. Bookkeeping Review.** Client and month review, optional in-browser ledger comparison, private draft adjustments and staff questions. No raw ledger lines in storage or the assistant.
 
 **2026-12-27. AI Practice Manager.** Five In Progress tickets for local review. Daily briefing featreq-749a5201, profitability featreq-86046d98, scope featreq-c4e1701d, pricing featreq-8826cf52, payroll featreq-f8091978. Preserve each Show me line in developer notes. The Shipped card opens its exact view. Extend the safe destination list when adding new destinations. No production app changes.
 

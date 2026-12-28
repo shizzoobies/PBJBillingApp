@@ -4,8 +4,9 @@ import { CalendarDays, ChevronRight, CircleDollarSign, Clock3, RefreshCw, ScanSe
 import { fetchPracticeManager } from '../lib/api'
 import { views, type Account, type Practice, type View } from '../lib/practice'
 import './PracticeManager.css'
+import { PracticeDesk } from './PracticeDesk'
 
-const names = { today: 'Today', profitability: 'Profitability', scope: 'Scope', pricing: 'Pricing', payroll: 'Payroll' }
+const names = { today: 'Today', profitability: 'Profitability', scope: 'Scope', pricing: 'Pricing', payroll: 'Payroll', review: 'Bookkeeping Review' }
 const prompts = {
   today: 'Give me my daily briefing. What are the three most important things to follow up on today and why?',
   profitability: 'Which clients need a closer look at their realized rate or labor margin? Show missing cost coverage separately.',
@@ -126,7 +127,7 @@ function ClientDetails({ client: c, months, view }: { client: Account; months: s
   </details>
 }
 
-function Clients({ data, view }: { data: Practice; view: Exclude<View, 'payroll' | 'today'> }) {
+function Clients({ data, view }: { data: Practice; view: Exclude<View, 'payroll' | 'today' | 'review'> }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const isPricing = view === 'pricing'
@@ -156,26 +157,28 @@ export function PracticeManagerPage() {
   const [data, setData] = useState<Practice | null>(null)
   const [error, setError] = useState(false)
   const [reload, setReload] = useState(0)
+  const desk = view === 'review'
   useEffect(() => {
+    if (desk) return
     const controller = new AbortController()
     fetchPracticeManager(controller.signal).then(result => {
       if (!controller.signal.aborted) setData(result)
     }).catch(() => { if (!controller.signal.aborted) setError(true) })
     return () => controller.abort()
-  }, [reload])
+  }, [reload, desk])
   function refresh() { setData(null); setError(false); setReload(n => n + 1) }
   return <div className="pm-page">
-    <header className="pm-header"><div><h1>AI Practice Manager</h1><p>{data ? new Date(data.today + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : 'Owner overview'}</p></div>
-      <div className="pm-tools">
+    <header className="pm-header"><div><h1>AI Practice Manager</h1><p>{!desk && data ? new Date(data.today + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : 'Owner overview'}</p></div>
+      {!desk && <div className="pm-tools">
         <button className="ghost-action" onClick={refresh} disabled={!data && !error}><RefreshCw size={16} aria-hidden="true" /> Refresh</button>
         <button className="primary-action" disabled={!data} onClick={() => window.dispatchEvent(new CustomEvent('pbj:practice-question', {
           detail: 'Use AI Practice Manager. ' + prompts[view],
         }))}><Sparkles size={16} aria-hidden="true" /> Ask about {view === 'today' ? 'today' : names[view].toLowerCase()}</button>
-      </div>
+      </div>}
     </header>
     <nav aria-label="Practice Manager views">{views.map(v =>
       <Link key={v} to={url(v)} aria-current={v === view ? 'page' : undefined}>{names[v]}</Link>)}</nav>
-    {error ? <p role="alert">Could not load Practice Manager. <button className="link-button" onClick={refresh}>Try again</button></p> :
+    {desk ? <PracticeDesk key={view} view={view} /> : error ? <p role="alert">Could not load Practice Manager. <button className="link-button" onClick={refresh}>Try again</button></p> :
       !data ? <p role="status">Preparing your review...</p> :
         view === 'today' ? <Briefing data={data} /> : view === 'payroll' ? <Payroll data={data.payroll} /> :
         <Clients key={view} view={view} data={data} />}

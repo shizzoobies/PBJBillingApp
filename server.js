@@ -118,6 +118,7 @@ import {
   SPITBALL_CONTEXT_CAPS,
 } from './lib/assistant.js'
 import { createPendingActionStore } from './lib/pending-actions.js'
+import { readDesk, deskBrief, validateDecision, DeskError } from './lib/practice-desk.js'
 import { readPractice, practiceBrief } from './lib/practice-manager.js'
 import { capacity, clientProfitability, deadlines, timeSummary } from './lib/firm-analytics.js'
 import { buildMemoryDigest, safeEqual, verifyElevenLabsSignature } from './lib/voice.js'
@@ -4013,6 +4014,33 @@ const server = createServer(async (request, response) => {
     // tool-use loop in lib/assistant.js, and returns the final text plus any
     // feature-request draft awaiting the owner's confirmation. The Anthropic
     // API key lives server-side only — the browser never sees it.
+    if (normalizedPath === '/api/assistant/practice-desk') {
+      const session = await requireSession(request,response)
+      if (!session) return
+      const reply = (code, body) => sendJson(response,code,body,{ 'Cache-Control':'private, no-store' })
+      if (session.user.role !== 'owner' || !practiceAllowed(request,requestUrl)) {
+        return reply(403,{ error:'Owner access required outside staff preview.' })
+      }
+      const today = firmToday()
+      try {
+        if (request.method === 'GET') {
+          return reply(200,await readDesk(appDataStore,requestUrl.searchParams.get('view'),
+            requestUrl.searchParams.get('month') || today.slice(0,7),today))
+        }
+        if (request.method !== 'POST') return reply(405,{ error:'Method not allowed.' })
+        if (!isJsonContentType(request)) return reply(415,{ error:'JSON required.' })
+        if (!consumeAssistantRateSlot(session.user.id)) return reply(429,{ error:'Wait a moment and try again.' })
+        const data = await validateDecision(appDataStore,await readJsonBody(request))
+        const saved = await appDataStore.appendPracticeEvent(data,session.user.id)
+        if (!saved) return reply(409,{ error:'A newer decision exists. Copy your note and refresh to review it.' })
+        return reply(201,saved)
+      } catch (error) {
+        if (error instanceof DeskError) return reply(error.status,{ error:error.message })
+        if (error instanceof SyntaxError) return reply(400,{ error:'Invalid JSON.' })
+        throw error
+      }
+    }
+
     if (normalizedPath === '/api/assistant/practice-manager' && request.method === 'GET') {
       const session = await requireSession(request, response)
       if (!session) return
@@ -4092,7 +4120,13 @@ const server = createServer(async (request, response) => {
             readTools: {
               ...assistantReadTools(),
               ...(practiceAllowed(request, requestUrl) && {
-                get_practice_manager: async input => practiceBrief(await ownerPractice(), input),
+                get_practice_manager: async input => {
+                  if (input?.focus === 'review') {
+                    const today = firmToday()
+                    return deskBrief(await readDesk(appDataStore,input.focus,input.month || today.slice(0,7),today),input)
+                  }
+                  return practiceBrief(await ownerPractice(), input)
+                },
               }),
             },
           },

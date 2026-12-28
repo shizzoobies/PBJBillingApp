@@ -150,6 +150,19 @@ function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   return fetch(input, { ...init, headers })
 }
 
+export async function fetchPracticeDesk(view: import('./desk').DeskView, month: string, signal: AbortSignal): Promise<import('./desk').Desk> {
+  const res = await apiFetch('/api/assistant/practice-desk?' + new URLSearchParams({ view, month }), { signal, cache: 'no-store' })
+  if (!res.ok) throw Error('Could not load owner records. Check your access and try again.')
+  return res.json()
+}
+
+export async function savePracticeDecision(input: import('./desk').Decision) {
+  const res = await apiFetch('/api/assistant/practice-desk', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  })
+  if (!res.ok) throw Error((await res.json().catch(() => null))?.error || 'Check your connection and refresh to confirm the save.')
+}
+
 export async function fetchPracticeManager(signal: AbortSignal): Promise<import('./practice').Practice> {
   const response = await apiFetch('/api/assistant/practice-manager', { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Could not load Practice Manager.')

@@ -324,6 +324,7 @@ const localQboPayrollPath = path.join(projectRoot, 'tmp', 'qbo-payroll.json')
 const localFeatureRequestsPath = path.join(projectRoot, 'tmp', 'feature-requests.json')
 const localFeedbackLedgerPath = path.join(projectRoot, 'tmp', 'feedback-attachments.json')
 const localClientScopeReviewPath = path.join(projectRoot, 'tmp', 'client-scope-reviews.json')
+const localPracticeEventsPath = path.join(projectRoot, 'tmp', 'practice-owner-events.json')
 const localScopeComparisonsPath = path.join(projectRoot, 'tmp', 'client-scope-comparisons.json')
 const localScopeBaselinesPath = path.join(projectRoot, 'tmp', 'client-scope-baselines.json')
 const localRateAgreementsPath = path.join(projectRoot, 'tmp', 'client-rate-agreements.json')
@@ -6898,6 +6899,14 @@ export class AppDataStore {
         create table if not exists client_scope_baselines (
           client_id text primary key, id uuid unique not null,
           proposal_date date, lines jsonb not null, recorded_at timestamptz not null, recorded_by text not null
+        )
+      `)
+      await this.pool.query(`
+        create table if not exists practice_owner_events (
+          sequence bigint generated always as identity primary key,
+          id uuid unique not null, view_name text not null, subject text not null, topic text not null,
+          previous_id text not null, decision jsonb not null, actor_id text not null, created_at timestamptz not null,
+          unique (view_name, subject, topic, previous_id)
         )
       `)
       await this.pool.query(`
@@ -14563,6 +14572,49 @@ export class AppDataStore {
     }
     const rows = ledger ?? (existsSync(localScopeComparisonsPath) ? await readJson(localScopeComparisonsPath) : [])
     return rows.filter(row => row.clientId === clientId)
+  }
+
+  // Private owner history is independent of workspace saves.
+  async listPracticeEvents(view) {
+    if (this.pool) {
+      const result = await this.pool.query(`
+        select id, subject, topic, decision, actor_id, created_at from practice_owner_events
+        where view_name = $1 order by sequence desc`, [view])
+      return result.rows.map(r=>({ ...r.decision, id:r.id, view, subject:r.subject, topic:r.topic,
+        actor:r.actor_id, at:new Date(r.created_at).toISOString() }))
+    }
+    const rows = existsSync(localPracticeEventsPath) ? await readJson(localPracticeEventsPath) : []
+    return rows.filter(r=>r.view === view)
+  }
+
+  async appendPracticeEvent(input, actor) {
+    const {view, subject, topic, previous, ...decision} = input
+    const saved = { ...decision, id:randomUUID(), view, subject, topic, actor, at:nowIso() }
+    if (this.pool) {
+      // Compare the current head and enforce a unique successor, including for the first event.
+      const result = await this.pool.query(`
+        insert into practice_owner_events
+          (id, view_name, subject, topic, previous_id, decision, actor_id, created_at)
+        select $1, $2, $3, $4, $5, $6::jsonb, $7, $8
+        where $5 = coalesce((select id::text from practice_owner_events
+          where view_name=$2 and subject=$3 and topic=$4 order by sequence desc limit 1),'')
+        on conflict do nothing returning id`,
+      [saved.id,view,subject,topic,previous,JSON.stringify(decision),actor,saved.at])
+      return result.rows.length ? saved : null
+    }
+    return enqueueFileOperation(localPracticeEventsPath, async () => {
+      const rows = existsSync(localPracticeEventsPath) ? JSON.parse(await readFile(localPracticeEventsPath,'utf8')) : []
+      if ((rows.find(r=>r.view===view && r.subject===subject && r.topic===topic)?.id ?? '') !== previous) return null
+      const tmp = localPracticeEventsPath + '.' + saved.id + '.tmp'
+      try {
+        await fsWriteFile(tmp,JSON.stringify([saved,...rows]),{ mode:0o600 })
+        await rename(tmp,localPracticeEventsPath)
+      } catch (err) {
+        await rm(tmp,{ force:true }).catch(()=>{})
+        throw err
+      }
+      return saved
+    })
   }
 
   // Only the latest saved comparison per client. Keep private notes and
