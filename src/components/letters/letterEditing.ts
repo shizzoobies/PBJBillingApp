@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react'
-import { wrapBold } from '../../../lib/letter-bold.js'
+import { wrapBold, wrapUnderline } from '../../../lib/letter-bold.js'
 import { esignTagProblem, fillTemplate } from '../../../lib/letter-template.js'
 
 /**
@@ -34,12 +34,50 @@ export function insertPlaceholder(
   })
 }
 
-/** The B button and Ctrl/Cmd+B: `**` around the selection, or off again; the selection is kept. */
-export function toggleBold(box: () => TextBox | null, text: string, setText: (next: string) => void) {
+/** A bullet is an ordinary printable character in all three document formats. */
+export function toggleBulletLines(text: string, start: number, end: number) {
+  const from = text.slice(0, start).lastIndexOf('\n') + 1
+  const nextBreak = text.indexOf('\n', end > start ? end - 1 : end)
+  const to = nextBreak < 0 ? text.length : nextBreak
+  const lines = text.slice(from, to).split('\n')
+  const bullet = /^([ \t]*)•[ \t]?/
+  const remove = lines.some((line) => line.trim()) && lines.every((line) => !line.trim() || bullet.test(line))
+  const formatted = lines.map((line) => {
+    if (remove) return line.replace(bullet, '$1')
+    if ((!line.trim() && lines.length > 1) || bullet.test(line)) return line
+    return line.replace(/^([ \t]*)/, '$1• ')
+  }).join('\n')
+  const value = text.slice(0, from) + formatted + text.slice(to)
+  if (start === end) {
+    const caret = Math.max(from, start + value.length - text.length)
+    return { value, start: caret, end: caret }
+  }
+  return { value, start: from, end: from + formatted.length }
+}
+
+export type LetterFormat = 'bold' | 'underline' | 'bullets'
+
+/** Keep the selection after applying formatting, including any placeholder it touches. */
+export function toggleFormat(
+  box: () => TextBox | null,
+  text: string,
+  setText: (next: string) => void,
+  format: LetterFormat = 'bold',
+) {
   const element = box()
-  const start = element?.selectionStart ?? text.length
-  const end = element?.selectionEnd ?? start
-  const next = wrapBold(text, start, end)
+  let start = element?.selectionStart ?? text.length
+  let end = element?.selectionEnd ?? start
+  for (const match of text.matchAll(/\{\{[^{}\n]*\}\}/g)) {
+    const after = match.index + match[0].length
+    if (start > match.index && start < after) start = match.index
+    if (end > match.index && end < after) end = after
+  }
+  const change = { bold: wrapBold, underline: wrapUnderline, bullets: toggleBulletLines }[format]
+  const next = change(text, start, end)
+  if (element && element.maxLength > 0 && next.value.length > element.maxLength) {
+    window.alert('This formatting would exceed the length limit. Shorten the text first.')
+    return
+  }
   setText(next.value)
   window.requestAnimationFrame(() => {
     const target = box()
@@ -49,9 +87,18 @@ export function toggleBold(box: () => TextBox | null, text: string, setText: (ne
   })
 }
 
+export const toggleBold = toggleFormat
+
 /** Ctrl+B (Cmd+B on a Mac), without Alt. */
 export function isBoldShortcut(event: KeyboardEvent<HTMLElement>) {
   return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b'
+}
+
+export function engagementShortcut(event: KeyboardEvent<HTMLElement>) {
+  if (isBoldShortcut(event)) return 'bold'
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'u') {
+    return 'underline'
+  }
 }
 
 /**

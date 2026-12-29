@@ -27,6 +27,8 @@ export function originalSide(client: Client, baseline?: ClientScopeBaseline | nu
   if (proposal) {
     side.inputs = { ...proposal.inputs }
     side.prospect = cleanProposalProspect(proposal.prospect)
+    // Comparisons retain string contact fields only.
+    delete side.prospect.engagementDetails
   }
   const selections = new Map(proposal?.selections?.map(s => [s.serviceId, s]))
   const rows = baseline?.lines ?? proposal?.pricingSnapshot?.lines ?? []

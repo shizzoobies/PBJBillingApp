@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
+import { ProposalEngagementDetails } from '../components/ProposalEngagementDetails'
 import { ActivityTab } from '../components/proposals/ActivityTab'
 import { ChatPanel } from '../components/proposals/ChatPanel'
 import { EstimateTab } from '../components/proposals/EstimateTab'
@@ -103,6 +104,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
   const [parts, setParts] = useState<Proposal[]>([])
   const [partsTick, setPartsTick] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [detailsDirty, setDetailsDirty] = useState(false)
   const [packages, setPackages] = useState<Package[]>([])
   const [packageId, setPackageId] = useState('')
   // Individual plans for the engagement (applied when it is signed), on top of any package (featreq-98527217).
@@ -762,6 +764,7 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
     )
   }
 
+  const actionsLocked = busy || detailsDirty
   return (
     <section className="content-grid proposal-editor">
       <header className="client-detail-header">
@@ -838,10 +841,10 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
                   <option value="supersede">Supersede it</option>
                 </select>
               ) : null}
-              <button type="button" className="primary-action" disabled={busy} onClick={accept}>
+              <button type="button" className="primary-action" disabled={actionsLocked} onClick={accept}>
                 Accept
               </button>
-              <button type="button" className="ghost-action" disabled={busy} onClick={decline}>
+              <button type="button" className="ghost-action" disabled={actionsLocked} onClick={decline}>
                 Close as lost
               </button>
             </>
@@ -868,15 +871,15 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
           ) : null}
           {/* The dialog lists the PRICED lines, so there must be two of those to divide. */}
           {canSplitProposal(proposal) && (proposal.pricingSnapshot?.lines.length ?? 0) >= 2 ? (
-            <button type="button" className="secondary-action" disabled={busy} onClick={() => setSplitOpen(true)}>
+            <button type="button" className="secondary-action" disabled={actionsLocked} onClick={() => setSplitOpen(true)}>
               Split
             </button>
           ) : null}
-          <button type="button" className="secondary-action" disabled={busy} onClick={() => void copy()}>
+          <button type="button" className="secondary-action" disabled={actionsLocked} onClick={() => void copy()}>
             Copy to new proposal
           </button>
           {proposal.status === 'draft' ? (
-            <button type="button" className="ghost-action" disabled={busy} onClick={() => void remove()}>
+            <button type="button" className="ghost-action" disabled={actionsLocked} onClick={() => void remove()}>
               Delete
             </button>
           ) : null}
@@ -939,8 +942,19 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
         </p>
       ) : null}
       {splitOpen ? (
-        <SplitProposalDialog proposal={proposal} busy={busy} onCancel={() => setSplitOpen(false)} onSplit={split} />
+        <SplitProposalDialog proposal={proposal} busy={actionsLocked} onCancel={() => setSplitOpen(false)} onSplit={split} />
       ) : null}
+
+      {(proposal.status === 'draft' || proposal.status === 'sent') && (
+        <ProposalEngagementDetails
+          proposal={proposal}
+          pricing={pricing}
+          busy={busy}
+          saveError={error}
+          onSave={save}
+          onDirtyChange={setDetailsDirty}
+        />
+      )}
 
       <div className="task-area-tabs" role="tablist" aria-label="Proposal sections">
         {PROPOSAL_TABS.map((entry) => (
@@ -980,11 +994,11 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
       {tab === 'letter' ? (
         <LetterTab
           proposal={proposal}
-          busy={busy}
+          busy={actionsLocked}
           onDraft={() => enqueue(() => draftProposalLetterRequest(proposalId))}
           onSaveText={(text) => save(() => ({ letterText: text }))}
           onSend={sendLetter}
-          picking={pickingRecipients}
+          picking={pickingRecipients && !detailsDirty}
           onPickingChange={(open) => {
             setPickingRecipients(open)
             if (!open) setFreshRecipients(null)

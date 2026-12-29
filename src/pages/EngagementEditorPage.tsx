@@ -1,3 +1,4 @@
+import { FixedTermsWarning } from '../components/EngagementSuggestions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { useAppContext } from '../AppContext'
@@ -6,8 +7,9 @@ import { DocumentPreviewModal } from '../components/letters/DocumentPreviewModal
 import {
   esignFieldCount,
   insertPlaceholder,
-  isBoldShortcut,
-  toggleBold,
+  engagementShortcut,
+  toggleFormat,
+  type LetterFormat,
   unknownPlaceholderSentence,
   unknownPreviewNotes,
 } from '../components/letters/letterEditing'
@@ -439,7 +441,17 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
         onInsert={(key) => insertPlaceholder(() => refs[field].current, values[field], key, setters[field])}
       />
     ) : null
-  const bold = (field: BodyField) => toggleBold(() => refs[field].current, values[field], setters[field])
+  const format = (field: BodyField, action: LetterFormat) =>
+    toggleFormat(() => refs[field].current, values[field], setters[field], action)
+  const toolbar = (field: BodyField) => editable ? (
+    <BoldBar
+      fieldWord={fieldWord(field)}
+      disabled={false}
+      onBold={() => format(field, 'bold')}
+      onUnderline={() => format(field, 'underline')}
+      onBullets={() => format(field, 'bullets')}
+    />
+  ) : null
 
   const save = async () => {
     if (parsedRetainer === undefined) return
@@ -758,7 +770,7 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
               <label htmlFor="engagement-email-body">
                 <span>Email body</span>
               </label>
-              {editable ? <BoldBar fieldWord="email" disabled={false} onBold={() => bold('emailBody')} /> : null}
+              {toolbar('emailBody')}
               <textarea
                 id="engagement-email-body"
                 ref={emailBodyRef}
@@ -769,9 +781,10 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
                 value={emailBody}
                 onChange={(event) => setEmailBody(event.target.value)}
                 onKeyDown={(event) => {
-                  if (isBoldShortcut(event)) {
+                  const action = engagementShortcut(event)
+                  if (action && editable) {
                     event.preventDefault()
-                    bold('emailBody')
+                    format('emailBody', action)
                   }
                 }}
               />
@@ -783,7 +796,7 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
               <label htmlFor="engagement-letter-body">
                 <span>Letter body</span>
               </label>
-              {editable ? <BoldBar fieldWord="letter" disabled={false} onBold={() => bold('letterBody')} /> : null}
+              {toolbar('letterBody')}
               <textarea
                 id="engagement-letter-body"
                 ref={letterBodyRef}
@@ -794,19 +807,21 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
                 value={letterBody}
                 onChange={(event) => setLetterBody(event.target.value)}
                 onKeyDown={(event) => {
-                  if (isBoldShortcut(event)) {
+                  const action = engagementShortcut(event)
+                  if (action && editable) {
                     event.preventDefault()
-                    bold('letterBody')
+                    format('letterBody', action)
                   }
                 }}
               />
             </div>
             <p className="muted-text">
               Blank lines start a new paragraph. The firm letterhead, the date and the party&apos;s address are added
-              above it. For bold, select words and press B (or Ctrl+B): they are wrapped in **double asterisks** and come
-              out bold in the email and the PDF.
+              above it. Select words for bold (Ctrl+B) or underline (Ctrl+U). Select lines to add or remove bullets.
+              The email and PDF show the formatting without the **bold** or [u]underline[/u] markers.
             </p>
             {chips('letterBody')}
+            {editable && <FixedTermsWarning body={[emailBody,letterBody].join('\n')} />}
             {esignFields ? <p className="muted-text">{esignFields}</p> : null}
 
             {warnings.unknown.length > 0 ? (
@@ -823,6 +838,11 @@ function EngagementEditor({ engagementId }: { engagementId: string }) {
 
           <div className="panel">
             <h3>Send and sign</h3>
+            {editable && letterBody.includes('[u]') ? (
+              <p className="muted-text">
+                The PDF keeps underlines. When signing through eSignatures.io, the same words appear without underlines.
+              </p>
+            ) : null}
             {actionError ? (
               <p className="form-error" role="alert">
                 {actionError}

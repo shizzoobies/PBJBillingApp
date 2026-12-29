@@ -1,12 +1,15 @@
+import { EngagementSuggestions, FixedTermsWarning } from './EngagementSuggestions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CollapsibleSection, SaveBadge } from './SectionKit'
 import { BoldBar, PlaceholderChipsToggle } from './letters/LetterEditorKit'
-import { insertPlaceholder, isBoldShortcut, toggleBold, unknownPlaceholderSentence } from './letters/letterEditing'
+import { engagementShortcut, insertPlaceholder, toggleFormat, unknownPlaceholderSentence } from './letters/letterEditing'
 import { listEngagementSectionsRequest, saveEngagementSectionsRequest } from '../lib/api'
 import type { SaveFlashState } from '../lib/useSaveFlash'
 import { ApiError, type EngagementSection, type EngagementSectionTrigger, type ProposalPricing } from '../lib/types'
 import { placeholdersFor, retiredSentence, templateWarnings } from '../../lib/letter-template.js'
 import { PROPOSAL_GROUPS } from '../../lib/proposal-pricing.js'
+import { ENGAGEMENT_SECTION_TRIGGER_MAX } from '../../lib/engagement-sections.js'
+import './EngagementSectionsSection.css'
 
 /** One section as the page edits it: `uid` keys the row; `saved` = the server knows the key. */
 type Row = {
@@ -71,11 +74,66 @@ function newestStamp(sections: EngagementSection[]): string | null {
   return newest
 }
 
+function ServicePicker({ label, services, selected, disabled, onChange }: {
+  label: string
+  services: ProposalPricing['services']
+  selected: string[]
+  disabled: boolean
+  onChange: (ids: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const full = selected.length >= ENGAGEMENT_SECTION_TRIGGER_MAX
+  return (
+    <div className="engagement-picker">
+      <button
+        type="button"
+        className="secondary-action"
+        disabled={disabled}
+        aria-expanded={open && !disabled}
+        aria-label={`${open && !disabled ? 'Hide' : 'Choose'} service lines for ${label}`}
+        onClick={() => setOpen(!open)}
+      >
+        {open && !disabled ? 'Hide service lines' : 'Choose service lines'} ({selected.length} selected)
+      </button>
+      {open && !disabled ? (
+        <>
+          <p className="muted-text">
+            Include this section once if any selected group or line appears on the proposal.
+            {full ? ` To choose another line, clear one of the ${ENGAGEMENT_SECTION_TRIGGER_MAX} selected lines.` : ''}
+          </p>
+          <div className="engagement-picker-options">
+            {[...new Set(services.map((service) => service.group))].map((group) => (
+              <fieldset key={group}>
+                <legend>{group}</legend>
+                {services.filter((service) => service.group === group).map(({ id, name, tier }) => {
+                  const checked = selected.includes(id)
+                  return (
+                    <label key={id} className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!checked && full}
+                        onChange={() => onChange(checked ? selected.filter((entry) => entry !== id) : [...selected, id])}
+                      />
+                      <span>{name}{tier ? ` (${tier})` : ''}</span>
+                    </label>
+                  )
+                })}
+              </fieldset>
+            ))}
+            {services.length === 0 ? <p>No active service lines in the catalog.</p> : null}
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
 /**
  * Settings > Engagement sections (docs/plans/engagements-2026-10.md, stage 2C): the
  * library an engagement letter is assembled from when a proposal is accepted. Each
- * section says when it goes in (always, a service group on the proposal, or one
- * service line); the `email` section is the cover email. Save all sends the whole
+ * section says when it goes in (always, or any matching group or service line).
+ * The `email` section is the cover email. Save all sends the whole
  * list; a section is never deleted, only switched off.
  */
 export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricing }) {
@@ -194,7 +252,11 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
         When you accept a proposal, its engagement letter is put together from these sections, in this order: each
         section goes in when it is set to Always, when the proposal has a service in one of its groups, or when the
         proposal has one of its service lines. The Email section is the cover email. Changing a section here changes
-        letters drafted from now on; a letter already drafted keeps its text until you re-assemble it.
+        future drafts. Existing drafts keep their text until you re-assemble them.
+      </p>
+      <p className="muted-text">
+        Select words for bold or underline. Select lines to add or remove bullets. The email and PDF keep
+        underlines. The eSignatures.io version keeps the wording without the underlines.
       </p>
       {loadError ? (
         <p className="form-error" role="alert">
@@ -309,28 +371,13 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
                     <span>{group}</span>
                   </label>
                 ))}
-                <label className="field">
-                  <span>Or when the proposal has this service line</span>
-                  <select
-                    className="input"
-                    aria-label={`Add a service line to ${label}`}
-                    disabled={row.trigger.always}
-                    value=""
-                    onChange={(event) => {
-                      const id = event.target.value
-                      if (id && !row.trigger.serviceIds.includes(id)) {
-                        setTrigger(row.uid, { serviceIds: [...row.trigger.serviceIds, id] })
-                      }
-                    }}
-                  >
-                    <option value="">Choose a service line...</option>
-                    {services.map((service) => (
-                      <option key={service.id} value={service.id}>
-                        {serviceLabel(service.id)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <ServicePicker
+                  label={label}
+                  services={services}
+                  selected={row.trigger.serviceIds}
+                  disabled={row.trigger.always}
+                  onChange={(serviceIds) => setTrigger(row.uid, { serviceIds })}
+                />
                 {row.trigger.serviceIds.length > 0 ? (
                   <div className="button-row" role="list" aria-label={`Service lines ${label} follows`}>
                     <span className="muted-text">Service lines:</span>
@@ -362,7 +409,13 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
               <label htmlFor={`engagement-section-body-${row.uid}`}>
                 <span>{isEmail ? 'Email text' : 'Section text'}</span>
               </label>
-              <BoldBar fieldWord={`text of ${label}`} disabled={false} onBold={() => toggleBold(box, row.body, setBody)} />
+              <BoldBar
+                fieldWord={`text of ${label}`}
+                disabled={false}
+                onBold={() => toggleFormat(box, row.body, setBody, 'bold')}
+                onUnderline={() => toggleFormat(box, row.body, setBody, 'underline')}
+                onBullets={() => toggleFormat(box, row.body, setBody, 'bullets')}
+              />
               <textarea
                 id={`engagement-section-body-${row.uid}`}
                 ref={(element) => {
@@ -375,13 +428,16 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
                 value={row.body}
                 onChange={(event) => setBody(event.target.value)}
                 onKeyDown={(event) => {
-                  if (isBoldShortcut(event)) {
+                  const action = engagementShortcut(event)
+                  if (action) {
                     event.preventDefault()
-                    toggleBold(box, row.body, setBody)
+                    toggleFormat(box, row.body, setBody, action)
                   }
                 }}
               />
             </div>
+            <FixedTermsWarning body={row.body} />
+            <EngagementSuggestions sectionKey={row.key} title={row.title} body={row.body} box={box} setBody={setBody} />
             <PlaceholderChipsToggle
               placeholders={ENGAGEMENT_PLACEHOLDERS}
               fieldWord={`text of ${label}`}

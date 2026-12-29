@@ -63,6 +63,19 @@ afterEach(() => {
 })
 
 describe('Engagement sections in Settings', () => {
+  it('lets the owner edit and undo the recurring sentence without changing the dynamic amount or saving', async () => {
+    const body = '{{fee_sentence}}\n\nDue on receipt.'
+    api.listEngagementSectionsRequest.mockResolvedValueOnce([...LIBRARY, section({ key:'fees', title:'Fees', body })])
+    await renderSection()
+    const row = within(screen.getByRole('group', { name: 'Section Fees' }))
+    fireEvent.click(row.getByText('Edit fee wording and itemize amounts'))
+    fireEvent.click(row.getByText('Make fee sentence editable'))
+    expect(row.getByDisplayValue('Our recurring fee is {{fee}}. Due on receipt.')).toBeTruthy()
+    expect(row.getByText(/Our recurring fee is \$500\.00 per month/)).toBeTruthy()
+    fireEvent.click(row.getByText('Undo insertion'))
+    expect(row.getByDisplayValue('{{fee_sentence}} Due on receipt.')).toBeTruthy()
+    expect(api.saveEngagementSectionsRequest).not.toHaveBeenCalled()
+  })
   it('lists the library in order; the cover email has no trigger', async () => {
     await renderSection()
     expect(screen.getByText('1. Email')).toBeTruthy()
@@ -80,9 +93,11 @@ describe('Engagement sections in Settings', () => {
     await renderSection()
     const payroll = screen.getByRole('group', { name: 'When Payroll goes in' })
     fireEvent.click(within(payroll).getByRole('checkbox', { name: 'Sales tax' }))
-    fireEvent.change(within(payroll).getByLabelText('Add a service line to Payroll'), {
-      target: { value: defaultProposalPricing().services[0].id },
-    })
+    fireEvent.click(within(payroll).getByRole('button', { name: 'Choose service lines for Payroll' }))
+    const monthly = within(payroll).getByRole('group', { name: 'Monthly' })
+    fireEvent.click(within(monthly).getByLabelText('Weekly transactions (Basic)'))
+    fireEvent.click(within(monthly).getByLabelText('Weekly transactions (Classes)'))
+    expect(within(payroll).getByText(/2 selected/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Title of Payroll'), { target: { value: 'Payroll and taxes' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save all' }))
     await waitFor(() => expect(api.saveEngagementSectionsRequest).toHaveBeenCalledTimes(1))
@@ -93,7 +108,7 @@ describe('Engagement sections in Settings', () => {
         key: 'payroll',
         title: 'Payroll and taxes',
         body: 'We run payroll.',
-        trigger: { groups: ['Payroll', 'Sales tax'], serviceIds: [defaultProposalPricing().services[0].id] },
+        trigger: { groups: ['Payroll', 'Sales tax'], serviceIds: defaultProposalPricing().services.slice(0, 2).map((s) => s.id) },
         sortOrder: 3,
         active: true,
       },
@@ -198,7 +213,32 @@ describe('Engagement sections after QA', () => {
     const payroll = screen.getByRole('group', { name: 'When Payroll goes in' })
     fireEvent.click(within(payroll).getByRole('checkbox', { name: 'Always' }))
     expect(within(payroll).getByRole('checkbox', { name: 'Payroll' })).toBeDisabled()
-    expect(within(payroll).getByLabelText('Add a service line to Payroll')).toBeDisabled()
+    expect(within(payroll).getByRole('button', { name: 'Choose service lines for Payroll' })).toBeDisabled()
+  })
+
+  it('keeps each token intact when a partial selection is underlined, then bullets the whole line', async () => {
+    await renderSection()
+    const intro = within(screen.getByRole('group', { name: 'Section Introduction' }))
+    const body = intro.getByLabelText('Section text') as HTMLTextAreaElement
+    body.setSelectionRange(8, 11)
+    fireEvent.click(intro.getByRole('button', { name: 'Underline in the text of Introduction' }))
+    expect(body).toHaveValue('Dear [u]{{contact_name}}[/u],')
+    fireEvent.click(intro.getByRole('button', { name: 'Bullets in the text of Introduction' }))
+    expect(body).toHaveValue('• Dear [u]{{contact_name}}[/u],')
+  })
+
+  it('prevents choosing lines past the server limit and re-enables them after deselection', async () => {
+    const services = defaultProposalPricing().services.filter((service) => service.active !== false)
+    api.listEngagementSectionsRequest = vi.fn(async () => [
+      section({ key: 'payroll', title: 'Payroll', trigger: { serviceIds: services.slice(0, 20).map((s) => s.id) } }),
+    ])
+    await renderSection()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose service lines for Payroll' }))
+    const first = screen.getByLabelText('Weekly transactions (Basic)')
+    const extra = screen.getByLabelText('Client call')
+    expect(extra).toBeDisabled()
+    fireEvent.click(first)
+    expect(extra).toBeEnabled()
   })
 
   it('shows a section keyed on a service line by that line', async () => {

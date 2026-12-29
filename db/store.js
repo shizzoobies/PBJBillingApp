@@ -94,10 +94,12 @@ import { RESTORE_CONFLICT_MESSAGE, caseKeyOf, removedCaseSet, restoreConflicts }
 import { decryptSecretAtRest, encryptSecretAtRest } from '../lib/totp.js'
 import { latestBillRate, latestCostRate, ratePeriodAsOf } from '../lib/rate-history.js'
 import { validateClientRateAgreement } from '../lib/client-rate-agreement.js'
+import { cleanEngagementDetails, snapshotAdditionalServices } from '../lib/engagement-details.js'
 import {
   cleanProposalInputs,
   cleanProposalProspect,
   cleanProposalSelections,
+  PROPOSAL_TIERS,
   SCOPE_LINE_ID,
   normalizeScopeLine,
   formatProposalMoney,
@@ -15072,8 +15074,10 @@ export class AppDataStore {
     }
     const shouldReprice = has('inputs') || has('selections') || isExplicitReprice
     const pricing = (await this.getFirmSettings()).proposalPricing
+    // The contact card and the letter details can be edited separately. Omission keeps
+    // a field. Passing engagementDetails: {} explicitly clears all letter details.
     const next = {
-      prospect: has('prospect') ? cleanProposalProspect(patch.prospect) : current.prospect,
+      prospect: has('prospect') ? cleanProposalProspect({ ...current.prospect, ...patch.prospect }) : current.prospect,
       inputs: has('inputs')
         ? cleanProposalInputs(
             patch.inputs,
@@ -15082,6 +15086,12 @@ export class AppDataStore {
         : current.inputs,
       selections: has('selections') ? cleanProposalSelections(patch.selections) : current.selections,
     }
+    // Contact forms may send the entire prospect, including unchanged details.
+    const detailsOnly = Object.keys(patch).length === 1 && has('prospect') &&
+      Object.keys(patch.prospect ?? {}).length === 1 && Object.hasOwn(patch.prospect, 'engagementDetails')
+    const editsDetails = detailsOnly || JSON.stringify(next.prospect.engagementDetails) !== JSON.stringify(current.prospect.engagementDetails)
+    const detailsLocked = () => new ProposalStateError('Only a draft can have its engagement details changed.')
+    if (editsDetails && current.status !== 'draft') throw detailsLocked()
     if (scopeOriginal && has('selections')) {
       const sourceById = new Map(scopeOriginal.lines.map(line => [line.serviceId, line]))
       const included = includedScopeServiceIds(scopeOriginal.lines, next.selections, pricing.services)
@@ -15113,9 +15123,26 @@ export class AppDataStore {
         : proposalSnapshot(pricing, next.inputs, next.selections, updatedAt)
     if (scopeOriginal && shouldReprice) pricingSnapshot.scopeOriginal = scopeOriginal
 
+    // Keep every unrelated field from the locked row. A concurrent contact or
+    // estimate save must not be reverted by a details-only update.
+    if (this.pool && detailsOnly) {
+      const { rows } = await this.pool.query(
+        `update proposals
+            set prospect = (prospect - 'engagementDetails') || $2::jsonb, updated_at = now()
+          where id = $1 and status = 'draft'
+          returning ${PROPOSAL_COLUMNS}`,
+        [id, JSON.stringify({ engagementDetails: next.prospect.engagementDetails })],
+      )
+      if (!rows[0]) throw detailsLocked()
+      return AppDataStore.mapProposal(rows[0])
+    }
     if (this.pool) {
       const sets = [
-        'prospect = $2::jsonb',
+        // A contact-only save may overlap a details edit. Keep the latest details
+        // (including a concurrent clear) from the row being written.
+        editsDetails ? 'prospect = $2::jsonb' : `prospect = ($2::jsonb - 'engagementDetails') ||
+          case when prospect ? 'engagementDetails' then jsonb_build_object('engagementDetails', prospect->'engagementDetails')
+               else '{}'::jsonb end`,
         'inputs = $3::jsonb',
         'selections = $4::jsonb',
         'pricing_snapshot = $5::jsonb',
@@ -15152,7 +15179,7 @@ export class AppDataStore {
       // The explicit "Reprice at today's catalog" rewrites the snapshot at
       // today's rates, which a SENT proposal must never get: re-check draft in
       // the WHERE, not only in the read above.
-      const draftGuard = isExplicitReprice ? " and status = 'draft'" : ''
+      const draftGuard = isExplicitReprice || editsDetails ? " and status = 'draft'" : ''
       const queryParams = has('clientId') ? [...params, current.clientId] : params
       let scopeGuard = ''
       if (scopeOriginal) {
@@ -15211,7 +15238,20 @@ export class AppDataStore {
       if (scopeOriginal && JSON.stringify(scopeEditableFields(AppDataStore.mapProposal(target))) !== JSON.stringify(scopeEditableFields(current))) {
         throw staleScope()
       }
-      Object.assign(target, next, { pricingSnapshot, updatedAt })
+      if (editsDetails && target.status !== 'draft') throw detailsLocked()
+      if (detailsOnly) {
+        next.prospect = { ...target.prospect }
+        next.inputs = target.inputs
+        next.selections = target.selections
+        const details = cleanProposalProspect(patch.prospect).engagementDetails
+        if (details) next.prospect.engagementDetails = details
+        else delete next.prospect.engagementDetails
+      } else if (!editsDetails) {
+        const details = cleanProposalProspect(target.prospect).engagementDetails
+        if (details) next.prospect.engagementDetails = details
+        else delete next.prospect.engagementDetails
+      }
+      Object.assign(target, next, { pricingSnapshot: detailsOnly ? target.pricingSnapshot : pricingSnapshot, updatedAt })
       if (has('letterText')) {
         target.letter = {
           subject: current.letter?.subject ?? '',
@@ -31687,16 +31727,25 @@ export class AppDataStore {
       }
     }
     const again = new Map((recomputed?.lines ?? []).map((line) => [line.serviceId, line]))
+    const selections = new Map(cleanProposalSelections(proposal.selections).map(row => [row.serviceId, row]))
     const lines = storedLines
       .filter((line) => line && typeof line === 'object')
       .map((line) => {
         const priced = again.get(line.serviceId)
+        const selection = selections.get(line.serviceId)
         const role = line.role !== undefined ? line.role : priced?.role
         const hours = line.hours !== undefined ? line.hours : priced?.hours
         return {
           serviceId: line.serviceId ?? null,
           group: line.group ?? null,
           name: String(line.name ?? ''),
+          ...(SCOPE_LINE_ID.test(line.serviceId) && normalizeScopeLine(line)?.catalogServiceId
+            ? { catalogServiceId: line.catalogServiceId } : {}),
+          ...(PROPOSAL_TIERS.includes(line.tier) ? { tier: line.tier } : {}),
+          // Pricing can assume monthly. A client commitment needs an explicit choice.
+          ...(line.group === 'Payroll' && selection?.payrollRun ? { payrollRun: selection.payrollRun } : {}),
+          ...(line.group === 'Payroll' && selection?.includeBonus !== undefined ? { includeBonus: selection.includeBonus } : {}),
+          ...(line.group === 'Sales tax' && selection?.includeReview !== undefined ? { includeReview: selection.includeReview } : {}),
           amount: Number(line.amount) || 0,
           ...(line.included === true ? { included: true } : {}),
           cadence: line.cadence ?? null,
@@ -31716,10 +31765,14 @@ export class AppDataStore {
     // lines; `snapshotHoursByRole` never throws and reads an old snapshot as zeros.
     const hoursByRole = snapshotHoursByRole(storedHours ? snapshot : (recomputed ?? { lines }))
     delete totals.hoursByRole
+    const engagementDetails = cleanEngagementDetails(proposal.prospect?.engagementDetails)
+    const optionalIds = engagementDetails.additionalServiceIds
     return {
       totals,
       lines,
       hoursByRole,
+      ...(Object.keys(engagementDetails).length ? { engagementDetails } : {}),
+      ...(optionalIds ? { additionalServices: snapshotAdditionalServices(optionalIds, firm?.proposalPricing?.services) } : {}),
       paymentTerms: String(linkedClient?.paymentTerms || firm?.clientDefaults?.paymentTerms || ''),
       // The proposal's counts, the fallback for clean-up months and states when no line says.
       inputs: proposal.inputs && typeof proposal.inputs === 'object' ? { ...proposal.inputs } : {},

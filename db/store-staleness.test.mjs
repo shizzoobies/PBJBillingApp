@@ -27855,6 +27855,39 @@ describe('proposals (file backend)', () => {
     expect(final.inputs).toEqual({ transactions: 50 })
   })
 
+  it('does not overwrite a concurrent contact edit on a details-only save', async () => {
+    const created = await store.createProposal({ prospect: { company: 'Sample Studio' } })
+    const settings = await store.getFirmSettings()
+    const spy = vi.spyOn(store, 'getFirmSettings').mockImplementationOnce(async () => {
+      await store.updateProposal(created.id, { prospect: { company: 'Updated Studio' }, inputs: { transactions: 25 } })
+      return settings
+    })
+    try {
+      await store.updateProposal(created.id, { prospect: { engagementDetails: { taxYear: 2025 } } })
+    } finally {
+      spy.mockRestore()
+    }
+    const saved = await store.getProposal(created.id)
+    expect(saved.prospect).toMatchObject({ company: 'Updated Studio', engagementDetails: { taxYear: 2025 } })
+    expect(saved.inputs.transactions).toBe(25)
+  })
+
+  it('preserves a concurrent edit to proposal engagement details when saving an unrelated contact field', async () => {
+    const created = await store.createProposal({ prospect: { company: 'Acme Books', engagementDetails: { taxYear: 2024 } } })
+    const settings = await store.getFirmSettings()
+    const spy = vi.spyOn(store, 'getFirmSettings').mockImplementationOnce(async () => {
+      await store.updateProposal(created.id, { prospect: { engagementDetails: { taxYear: 2025 } } })
+      return settings
+    })
+    try {
+      await store.updateProposal(created.id, { prospect: { ...created.prospect, contactName: 'Pat Green' } })
+    } finally {
+      spy.mockRestore()
+    }
+    const saved = await store.getProposal(created.id)
+    expect(saved.prospect).toMatchObject({ contactName: 'Pat Green', engagementDetails: { taxYear: 2025 } })
+  })
+
   it('a concurrent letter draft landing mid-update is not overwritten by an unrelated inputs-only patch (item 4, final fix wave)', async () => {
     const created = await store.createProposal({ inputs: { transactions: 120 } })
     const firmSettings = await store.getFirmSettings()
@@ -28246,6 +28279,30 @@ const proposalRow = (overrides = {}) => ({
 })
 
 describe('proposals (postgres branch)', () => {
+  it('stores proposal engagement details in prospect JSON and preserves them across contact edits', async () => {
+    const engagementDetails = { tracking: 'both', checkingAccounts: 0, reports: ['Cash flow'], taxYear: 2025 }
+    const fake = fakeProposalPostgres()
+    await postgresStore(fake).createProposal({
+      prospect: { company: 'Acme Books', engagementDetails: { ...engagementDetails, untrusted: true } },
+    })
+    const [insert] = fake.matching(/^insert into proposals/i)
+    const row = proposalRow({ prospect: insert.params[1], pricing_snapshot: insert.params[5] })
+    const updates = fakeProposalPostgres(row)
+    const pgStore = postgresStore(updates)
+    const proposal = await pgStore.getProposal(row.id)
+    expect(proposal.prospect.engagementDetails).toEqual(engagementDetails)
+    await pgStore.updateProposal(row.id, { prospect: { phone: '555-0123' } })
+    await pgStore.updateProposal(row.id, { prospect: { engagementDetails: {} } })
+    const [edit, clear] = updates.matching(/^update proposals/i)
+    expect(edit.text).toContain("prospect->'engagementDetails'")
+    expect(JSON.parse(edit.params[1])).toMatchObject({ company: 'Acme Books', phone: '555-0123', engagementDetails })
+    expect(JSON.parse(edit.params[4])).toEqual(proposal.pricingSnapshot)
+    expect(clear.text).toContain("prospect = (prospect - 'engagementDetails') || $2::jsonb")
+    expect(clear.text).toContain("and status = 'draft'")
+    expect(clear.text.split('returning')[0]).not.toContain('pricing_snapshot')
+    expect(JSON.parse(clear.params[1])).not.toHaveProperty('engagementDetails')
+  })
+
   it('maps a row to the API shape', () => {
     const mapped = AppDataStore.mapProposal(proposalRow())
     expect(mapped).toMatchObject({
@@ -50247,6 +50304,42 @@ describe('engagements (file backend)', () => {
     expect((await readAuth()).engagementSections).toEqual(before.engagementSections)
   })
 
+  it('carries proposal engagement details through editing, copying and acceptance without altering prices or the party', async () => {
+    const engagementDetails = {
+      tracking: 'location', savingsAccounts: 0, cleanupStart: '2025-01', cleanupEnd: '2026-02', taxYear: 2025,
+      reports: ['Aging by client'], additionalServiceIds: ['ar-follow-up', 'unknown'], adHocAccountant: 110.25,
+    }
+    const created = await store.createProposal({
+      prospect: { company: 'Acme Books', contactName: 'Pat Doe', email: 'pat@acme.test' },
+      inputs: { transactions: 120, employees: 4, states: 2 },
+      selections: [
+        { serviceId: 'payroll', payrollRun: 'biweekly', includeBonus: false },
+        { serviceId: 'monthly-weekly-transactions-classes' },
+        { serviceId: 'sales-tax-monthly', includeReview: true },
+      ],
+    })
+    await store.updateProposal(created.id, { prospect: { engagementDetails } })
+    await store.updateProposal(created.id, { prospect: { contactName: 'Pat Green' } })
+    const saved = await store.getProposal(created.id)
+    expect(saved.prospect).toMatchObject({ company: 'Acme Books', contactName: 'Pat Green', engagementDetails })
+    expect(saved.pricingSnapshot).toEqual(created.pricingSnapshot)
+    const copy = await store.copyProposal(saved.id)
+    expect(copy.prospect.engagementDetails).toEqual(engagementDetails)
+    const cleared = await store.updateProposal(copy.id, { prospect: { engagementDetails: {} } })
+    expect(cleared.prospect).not.toHaveProperty('engagementDetails')
+    const { engagementId } = await store.acceptProposal(saved.id, {})
+    const draft = await store.getEngagement(engagementId)
+    expect(draft.party).not.toHaveProperty('engagementDetails')
+    expect(draft.figures.engagementDetails).toEqual(engagementDetails)
+    expect(draft.figures.additionalServices).toEqual([{ serviceId: 'ar-follow-up', name: 'Follow up with clients', group: 'AR' }])
+    expect(draft.figures.totals).toEqual(created.pricingSnapshot.totals)
+    expect(draft.figures.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: 'payroll', payrollRun: 'biweekly', includeBonus: false }),
+      expect.objectContaining({ serviceId: 'sales-tax-monthly', includeReview: true }),
+      expect.objectContaining({ serviceId: 'monthly-weekly-transactions-classes', tier: 'Classes' }),
+    ]))
+  })
+
   // Round-2 review M1: the figures keep each line's count and flag, so the letter says the
   // months she typed (not the proposal's input) and "Not in the letter" names a retired line.
   it("keeps each line's count and flag: a typed clean-up quantity fills the months, a retired line is named", async () => {
@@ -50331,8 +50424,8 @@ describe('engagements (file backend)', () => {
     expect(engagement.figures.totals.monthly).toBe(proposal.pricingSnapshot.totals.monthly)
     expect(engagement.figures.lines).toHaveLength(proposal.pricingSnapshot.lines.length)
     const [line] = engagement.figures.lines
-    expect(Object.keys(line).sort()).toEqual(['amount', 'cadence', 'count', 'flag', 'formula', 'group', 'hours', 'name', 'role', 'serviceId'])
-    expect(line).toMatchObject({ serviceId: 'monthly-weekly-transactions-basic', amount: 630 })
+    expect(Object.keys(line).sort()).toEqual(['amount', 'cadence', 'count', 'flag', 'formula', 'group', 'hours', 'name', 'role', 'serviceId', 'tier'])
+    expect(line).toMatchObject({ serviceId: 'monthly-weekly-transactions-basic', tier: 'Basic', amount: 630 })
     expect(Object.keys(engagement.figures.hoursByRole).sort()).toEqual(['accountant', 'bookkeeper', 'controller'])
     // Hours by role sit beside the money totals, as in the pricing snapshot.
     expect(engagement.figures.totals).not.toHaveProperty('hoursByRole')
@@ -52198,6 +52291,32 @@ describe('engagements (Postgres statements)', () => {
     expect(beginAt).toBeGreaterThan(-1)
     expect(Math.min(...inserts)).toBeGreaterThan(beginAt)
     expect(Math.max(...inserts)).toBeLessThan(commitAt)
+  })
+
+  it('freezes proposal engagement details in figures JSON, keeping an unspecified payroll schedule blank', async () => {
+    const fake = engagementPool()
+    const pgStore = engagementStore(fake)
+    const proposalPricing = defaultProposalPricing()
+    pgStore.getFirmSettings = async () => ({ name: 'Acme Books', proposalPricing })
+    const engagementDetails = { cleanupAccounts: 1, additionalServiceIds: ['ar-follow-up'] }
+    const source = proposal({
+      prospect: { company: 'Acme Books', engagementDetails },
+      selections: [{ serviceId: 'payroll' }, { serviceId: 'payroll-setup', payrollRun: 'weekly' }],
+    })
+    source.pricingSnapshot.lines = [
+      { serviceId: 'payroll', group: 'Payroll', name: 'Payroll', amount: 630, hours: 2 },
+      { serviceId: 'payroll-setup', group: 'Annual and one-time', name: 'Payroll setup', amount: 0, hours: 0, included: true },
+    ]
+    const draft = await pgStore.createEngagementFromProposal(source, {})
+    const [insert] = fake.matching(/^insert into engagements /i)
+    expect(JSON.parse(insert.params[4])).not.toHaveProperty('engagementDetails')
+    const figures = JSON.parse(insert.params[9])
+    expect(figures.engagementDetails).toEqual(engagementDetails)
+    expect(figures.lines.every(line => !Object.hasOwn(line, 'payrollRun'))).toBe(true)
+    proposalPricing.services.find(row => row.id === 'ar-follow-up').name = 'Renamed later'
+    const reloaded = await pgStore.getEngagement(draft.id)
+    expect(reloaded.figures.additionalServices).toEqual([{ serviceId: 'ar-follow-up', name: 'Follow up with clients', group: 'AR' }])
+    expect(reloaded.figures).toEqual(figures)
   })
 
   it('drafts from a proposal with one insert, the snapshot money untouched and the figures as jsonb', async () => {

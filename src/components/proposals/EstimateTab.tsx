@@ -25,7 +25,7 @@ import type {
   ProposalService,
 } from '../../lib/types'
 
-const PROSPECT_FIELDS: Array<[Exclude<keyof ProposalProspect, 'notes'>, string]> = [
+const PROSPECT_FIELDS: Array<[Exclude<keyof ProposalProspect, 'notes' | 'engagementDetails'>, string]> = [
   ['company', 'Company'],
   ['contactName', 'Contact'],
   ['title', 'Title'],
@@ -173,7 +173,7 @@ export function EstimateTab({
                   ariaLabel={label}
                   canonical={proposal.prospect[field]}
                   onCommit={(value) =>
-                    onSave((latest) => ({ prospect: { ...latest.prospect, [field]: value } }))
+                    onSave(() => ({ prospect: { [field]: value } }))
                   }
                 />
               </label>
@@ -204,7 +204,7 @@ export function EstimateTab({
                 ariaLabel="Notes"
                 canonical={proposal.prospect.notes}
                 onCommit={(value) =>
-                  onSave((latest) => ({ prospect: { ...latest.prospect, notes: value } }))
+                  onSave(() => ({ prospect: { notes: value } }))
                 }
               />
             </label>
@@ -527,9 +527,10 @@ function SelectionFields({
             <select
               className="input"
               aria-label={`Payroll run for ${label}`}
-              value={selection.payrollRun ?? 'monthly'}
+              value={selection.payrollRun ?? ''}
               onChange={(event) => onChange({ payrollRun: event.target.value as PayrollRun })}
             >
+              <option value="" disabled>Confirm frequency (priced monthly)</option>
               <option value="weekly">Weekly</option>
               <option value="biweekly">Bi-weekly</option>
               <option value="monthly">Monthly</option>

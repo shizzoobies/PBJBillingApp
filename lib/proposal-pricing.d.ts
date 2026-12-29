@@ -207,6 +207,7 @@ export declare function unpricedProposalLines<
 export declare function sanitizeProposalPricing(raw: unknown): ProposalPricing
 
 export type ProposalProspect = {
+  engagementDetails?: import('./engagement-details.js').EngagementDetails
   company: string
   contactName: string
   title: string
@@ -220,7 +221,7 @@ export type ProposalProspect = {
   notes: string
 }
 
-/** The prospect block, every field a capped string. */
+/** The prospect card and optional engagement details. */
 export declare function cleanProposalProspect(raw: unknown): ProposalProspect
 /** Finite, non-negative counts; with `allowedKeys`, only the catalog's own inputs. */
 export declare function cleanProposalInputs(

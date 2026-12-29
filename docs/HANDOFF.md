@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-29. Engagement review is local only.** Six In Progress items on codex/engagement-sections-dec29 from 382ebe34. See docs/plans/engagement-sections-dec29.md. No template publication, changes to live agreements, signing, provider sync or deployment authorized. The existing live templates need a separate owner review for literal client names, dates, sample amounts and unresolved pricing before use. Historical Client Recap correction 382ebe34 was released and Alex's reply to Brittany sent.
+
 **2026-12-29. Client Recap after Offboard.** Offboard 24e5ddf0 shipped and was verified live. The local recap correction on codex/recap-staff-dec29 keeps former staff in owner reports. Check live health and Updates for release status. No data repair or reactivation is needed.
 
 **2026-12-29. Local Offboard review only.** featreq-c2331d3b is In Progress on codex/offboard-dec29 with the earlier deactivation work. No production staff changes. See docs/plans/team-offboard-dec29.md. Proposal fix 14100174 deployed and Shipped. Leave acceptance to Brittany. Read legacy sent as New when listing open tickets.
@@ -1939,6 +1941,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2026-12-29. Proposal-driven engagement wording, local review.** featreq-79d5386e, featreq-1b8fb043, featreq-29534902, featreq-1af56ad9, featreq-5c461e23 and featreq-351314c8. Proposal facts live inside existing JSON, separate from prices. Accept freezes the details, selected optional work and catalog identities. Settings offers opt-in sections, selectable service lines, bullets, underline and editable recurring fee wording. Existing sections are not migrated. Verified with 12,745 app tests and 55 Cloudflare tests, a disposable PostgreSQL 18 instance, and synthetic Chrome checks at 360, 768 and 1280. Before any release, confirm changes with Alex, verify on the reviewed revision, and separately review adoption of the new fields in the firm's own custom sections. eSignatures.io text does not preserve underline. No QuickBooks sends or automated mail changes.
 
 ### 2026-12-29. Former staff in Client Recap
 

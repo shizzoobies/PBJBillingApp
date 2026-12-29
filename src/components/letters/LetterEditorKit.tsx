@@ -69,10 +69,14 @@ export function BoldBar({
   fieldWord,
   disabled,
   onBold,
+  onUnderline,
+  onBullets,
 }: {
   fieldWord: string
   disabled: boolean
   onBold: () => void
+  onUnderline?: () => void
+  onBullets?: () => void
 }) {
   return (
     <div className="letters-format" role="toolbar" aria-label={`Format the ${fieldWord}`}>
@@ -87,6 +91,30 @@ export function BoldBar({
       >
         B
       </button>
+      {onUnderline ? (
+        <button
+          type="button"
+          aria-label={`Underline in the ${fieldWord}`}
+          title="Underline the selected words (Ctrl+U)"
+          disabled={disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onUnderline}
+        >
+          <u>U</u>
+        </button>
+      ) : null}
+      {onBullets ? (
+        <button
+          type="button"
+          aria-label={`Bullets in the ${fieldWord}`}
+          title="Add or remove bullets on selected lines"
+          disabled={disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onBullets}
+        >
+          • Bullets
+        </button>
+      ) : null}
     </div>
   )
 }

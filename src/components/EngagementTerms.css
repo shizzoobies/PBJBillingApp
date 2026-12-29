@@ -1,0 +1,29 @@
+.engagement-terms {
+  margin-block: 1rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.engagement-terms h3, .engagement-terms h4 {
+  margin: 0;
+  color: var(--plum);
+}
+.engagement-term { padding-top: .8rem; }
+.engagement-term p { margin: .25rem 0 .4rem; white-space: pre-line; }
+.engagement-caution {
+  padding: .75rem 1rem;
+  background: #fff6e4;
+  color: #674008;
+  border-left: 3px solid #a86608;
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.engagement-caution ul { margin: .25rem 0; padding-left: 1rem; }
+.engagement-suggestions { margin-block: .5rem; min-width: 0; overflow-wrap: anywhere; }
+.engagement-suggestions summary { cursor: pointer; color: var(--plum); font-weight: 650; padding-block: .4rem; }
+.engagement-suggestions button { white-space: normal; text-align: left; height: auto; }
+.engagement-suggestions p { margin-block: .5rem; }
+.engagement-suggestions .engagement-actions { display: flex; gap: .35rem; flex-wrap: wrap; }
+.engagement-suggestions .engagement-example { white-space: pre-line; border-left: 2px solid var(--line); padding-left: .75rem; }

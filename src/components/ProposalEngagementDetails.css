@@ -1,0 +1,151 @@
+.engagement-fields {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
+}
+
+.engagement-fields-toggle {
+  width: 100%;
+  background: transparent;
+  color: var(--plum);
+  border: 0;
+  border-radius: inherit;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 15px clamp(12px, 2vw, 22px);
+  text-align: left;
+  font-size: 16px;
+}
+
+.engagement-fields-toggle::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  transform: rotate(-45deg);
+}
+
+.engagement-fields-toggle[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.engagement-fields-toggle span {
+  margin-left: auto;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--berry);
+}
+
+.engagement-fields-toggle:hover,
+.engagement-fields summary:hover {
+  color: var(--berry);
+}
+
+.engagement-fields :focus-visible {
+  outline: 3px solid var(--berry);
+  outline-offset: 2px;
+}
+
+.engagement-fields > div {
+  padding: 0 clamp(12px, 2vw, 22px) 18px;
+}
+
+.engagement-fields form p,
+.engagement-fields-tools span {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+
+.engagement-fields p.form-error {
+  color: var(--red);
+}
+
+.engagement-fields form fieldset {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.engagement-fields form details {
+  border-top: 1px solid var(--line);
+  padding-bottom: 4px;
+}
+
+.engagement-fields form summary {
+  font-weight: 700;
+  padding: 12px 0;
+  cursor: pointer;
+  color: var(--plum);
+}
+
+.engagement-fields-grid {
+  display: grid;
+  gap: 10px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  margin-bottom: 12px;
+}
+
+.engagement-fields form .field,
+.engagement-fields form .input {
+  min-width: 0;
+  width: 100%;
+}
+
+.engagement-fields form .input {
+  min-height: 42px;
+  border-color: #918195;
+  font-size: 16px;
+}
+
+.engagement-fields form textarea.input {
+  min-height: 76px;
+  margin-bottom: 12px;
+}
+
+.engagement-fields-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 10px 0 16px;
+}
+
+.engagement-fields-tools input[type="search"] {
+  flex: 1 1 220px;
+}
+
+.engagement-fields-tools span {
+  margin-bottom: 0;
+}
+
+.engagement-fields form legend {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--berry);
+  padding: 0;
+}
+
+.engagement-choice {
+  display: flex;
+  gap: 8px;
+  min-height: 40px;
+  align-items: center;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.engagement-choice input {
+  margin: 0;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--berry);
+}

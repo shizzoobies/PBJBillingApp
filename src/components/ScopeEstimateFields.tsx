@@ -26,7 +26,7 @@ type Props = {
   side: 'Original' | 'Current'
 }
 
-const contactFields: [Exclude<keyof ProposalProspect, 'notes'>, string, number][] = [
+const contactFields: [Exclude<keyof ProposalProspect, 'notes' | 'engagementDetails'>, string, number][] = [
   ['company', 'Company', 200], ['contactName', 'Contact', 200], ['title', 'Title', 200],
   ['email', 'Email', 320], ['phone', 'Phone', 60], ['addressLine1', 'Address', 200],
   ['addressLine2', 'Address line 2', 200], ['city', 'City', 200], ['state', 'State', 60],

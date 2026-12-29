@@ -561,6 +561,28 @@ describe('Save', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Bold in the email' }))
     expect(box).toHaveValue('**Hi** Pat,\n\nAttached is our engagement letter.')
   })
+
+  it('formats multiple lines in the draft and explains the signing fallback', async () => {
+    await renderEditor()
+    const box = screen.getByLabelText('Letter body') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'First\nSecond\n\nThird' } })
+    box.setSelectionRange(0, 13)
+    fireEvent.click(screen.getByRole('button', { name: 'Bullets in the letter' }))
+    expect(box).toHaveValue('• First\n• Second\n\nThird')
+    box.setSelectionRange(2, 7)
+    fireEvent.keyDown(box, { key: 'u', ctrlKey: true })
+    expect(box).toHaveValue('• [u]First[/u]\n• Second\n\nThird')
+    expect(screen.getByText(/same words appear without underlines/)).toBeInTheDocument()
+    box.setSelectionRange(2, 14)
+    fireEvent.click(screen.getByRole('button', { name: 'Underline in the letter' }))
+    expect(box).toHaveValue('• First\n• Second\n\nThird')
+    box.setSelectionRange(0, box.value.length)
+    fireEvent.click(screen.getByRole('button', { name: 'Bullets in the letter' }))
+    expect(box).toHaveValue('• First\n• Second\n\n• Third')
+    box.setSelectionRange(0, box.value.length)
+    fireEvent.click(screen.getByRole('button', { name: 'Bullets in the letter' }))
+    expect(box).toHaveValue('First\nSecond\n\nThird')
+  })
 })
 
 describe('Re-assemble from the proposal', () => {

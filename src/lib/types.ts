@@ -501,7 +501,7 @@ export type Proposal = {
 
 /** What `PATCH /api/proposals/:id` accepts. A field left out is not a statement about it. */
 export type ProposalPatch = Partial<{
-  prospect: ProposalProspect
+  prospect: Partial<ProposalProspect>
   clientId: string | null
   inputs: Record<string, number>
   selections: ProposalSelection[]
