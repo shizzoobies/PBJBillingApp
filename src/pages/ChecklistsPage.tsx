@@ -856,7 +856,7 @@ export function ChecklistsPage() {
         <CompletedTasksSection
           rows={completedRows}
           clients={data.clients}
-          employees={data.employees}
+          employees={ownerMode ? [...data.employees, ...(data.inactiveEmployees ?? [])] : data.employees}
         />
       </TaskAreaPanel>
 

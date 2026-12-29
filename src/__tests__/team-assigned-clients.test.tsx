@@ -35,6 +35,7 @@ vi.mock('../lib/api', () => ({
   fetchRateVersions: vi.fn(async () => ({ billRateVersions: [], costRateVersions: [] })),
   upsertBillRateVersion: vi.fn(),
   upsertCostRateVersion: vi.fn(),
+  previewOffboard: vi.fn(async () => ({ revision: 'test', people: [], rows: [] })),
   fetchTeam: vi.fn(async () => ({ users: members })),
   fetchTeamActivity: vi.fn(async () => ({ entries: [] })),
   fetchTeamSessions: vi.fn(async () => ({ sessions: [] })),
@@ -258,5 +259,32 @@ describe('the add menu', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '+ Add client' }))
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('staff departure', () => {
+  it('explains preserved payroll and cancels without changing the account', async () => {
+    const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
+    try {
+      mountTeamPage()
+      await expandLisa()
+      fireEvent.click(screen.getByRole('button', { name: 'Offboard' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('Their hours and history stay on file')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(contextValue.deleteTeamMember).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      show.mockRestore()
+    }
+  })
+
+  it('links former employees to the last week worked and earlier weeks', async () => {
+    mountTeamPage({ ...data, inactiveEmployees: [{ id: 'prior', name: 'Pat', role: 'Bookkeeper' }],
+      timeEntries: ['2026-12-03', '2026-12-22', '2026-12-23'].map(date => ({ employeeId: 'prior', date })),
+    } as AppData)
+    const link = await screen.findByRole('link', { name: /Review Pat/ })
+    expect(link).toHaveAttribute('href', '/time-approvals?section=payroll&week=2026-12-20&person=prior')
+    expect(screen.getByText('Earlier weeks (1)')).toBeInTheDocument()
   })
 })

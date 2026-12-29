@@ -2117,14 +2117,22 @@ export async function revokeAllTeamSessions(userId: string) {
   return (await response.json()) as { revoked: number }
 }
 
-export async function deleteTeamMember(userId: string) {
+export async function previewOffboard(userId: string): Promise<import('../../lib/team-handoff.js').HandoffPreview> {
+  const response = await apiFetch(`/api/team/${encodeURIComponent(userId)}/offboard`, { cache: 'no-store' })
+  if (!response.ok) throw new ApiError(response.status, await safeErrorMessage(response) || 'Could not load assignments.')
+  return response.json()
+}
+
+export async function deleteTeamMember(userId: string, plan: import('../../lib/team-handoff.js').HandoffPlan) {
   const response = await apiFetch(`/api/team/${encodeURIComponent(userId)}`, {
     credentials: 'same-origin',
     method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(plan),
   })
   if (!response.ok && response.status !== 204) {
     const message = await safeErrorMessage(response)
-    throw new ApiError(response.status, message || `Failed to remove member (${response.status})`)
+    throw new ApiError(response.status, message || `Could not deactivate member (${response.status})`)
   }
 }
 

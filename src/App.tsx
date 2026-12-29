@@ -1,3 +1,4 @@
+import { handOffSetup, handOffTask, type HandoffPlan } from '../lib/team-handoff.js'
 import { EMPLOYEE_REVIEW, canLogEmployeeReview } from '../lib/employee-review-time.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -3692,59 +3693,19 @@ function App() {
     }
   }
 
-  /**
-   * Soft-delete a team member. The server stamps `inactive_at` on their
-   * user row (so historical attribution on time entries / completed
-   * checklists survives), reassigns FK-blocking ACTIVE work to the
-   * calling owner, strips them from viewer / editor / assigned-team
-   * arrays, and revokes their sessions. We mirror locally so the UI
-   * reflects the change instantly:
-   *  - Move them from `employees` to `inactiveEmployees` (with
-   *    `inactiveAt` set) — analytics' "include former team" toggle
-   *    surfaces them from there.
-   *  - Reassign assignees on ACTIVE checklists / templates / stages
-   *    (matching the server's `where deleted_at is null` scope; the
-   *    recycle bin keeps its original assignee for the audit trail).
-   *  - Strip permission arrays.
-   *  - LEAVE time entries and timesheet locks alone — they're history.
-   *
-   * Preview mode is blocked the same way the rest of the write surface is.
-   */
-  const deleteTeamMember = async (userId: string) => {
-    if (previewActiveRef.current) return
-    const ownerId = sessionUser?.id
-    if (!ownerId) return
+  // Mirror a confirmed transfer without rewriting completed work or payroll.
+  const deleteTeamMember = async (userId: string, plan: HandoffPlan) => {
+    if (previewActiveRef.current || !sessionUser?.id) throw new Error('Owner access required')
+    const choices = new Map(plan.transfers.map(row => [row.key, row.to]))
     try {
       setDataSyncState('saving')
-      await deleteTeamMemberRequest(userId)
+      await deleteTeamMemberRequest(userId, plan)
       const inactiveAt = new Date().toISOString()
 
       const stripArrayId = (arr: string[] | undefined) =>
         Array.isArray(arr) ? arr.filter((id) => id !== userId) : (arr ?? [])
 
       applyServerDataUpdate((current) => {
-        // Items use optional `assigneeId?: string`, so "unassign" is a field
-        // omit (not `null`) — copy then delete so the shape matches the type
-        // contract without leaving the field present-but-undefined.
-        const clearAssignee = <T extends { assigneeId?: string | null }>(item: T): T => {
-          const next = { ...item }
-          delete next.assigneeId
-          return next
-        }
-
-        const reassignActiveChecklist = (checklist: AppData['checklists'][number]) => ({
-          ...checklist,
-          assigneeId:
-            checklist.assigneeId === userId ? ownerId : checklist.assigneeId,
-          viewerIds: stripArrayId(checklist.viewerIds),
-          editorIds: stripArrayId(checklist.editorIds),
-          items: Array.isArray(checklist.items)
-            ? checklist.items.map((item) =>
-                item && item.assigneeId === userId ? clearAssignee(item) : item,
-              )
-            : checklist.items,
-        })
-
         const removed = current.employees.find((employee) => employee.id === userId)
         const remainingEmployees = current.employees.filter((employee) => employee.id !== userId)
         const nextInactive = removed
@@ -3756,28 +3717,8 @@ function App() {
           // Active checklists get reassigned; recycled ones keep their
           // original assignee (now pointing at an inactive user, which
           // is fine because the user row still exists for lookups).
-          checklists: current.checklists.map(reassignActiveChecklist),
-          checklistTemplates: current.checklistTemplates.map((template) => ({
-            ...template,
-            assigneeId:
-              template.assigneeId === userId ? ownerId : template.assigneeId,
-            viewerIds: stripArrayId(template.viewerIds),
-            editorIds: stripArrayId(template.editorIds),
-            items: Array.isArray(template.items)
-              ? template.items.map((item) =>
-                  item && item.assigneeId === userId ? clearAssignee(item) : item,
-                )
-              : template.items,
-            stages: Array.isArray(template.stages)
-              ? template.stages.map((stage) => ({
-                  ...stage,
-                  assigneeId:
-                    stage.assigneeId === userId ? ownerId : stage.assigneeId,
-                  viewerIds: stripArrayId(stage.viewerIds),
-                  editorIds: stripArrayId(stage.editorIds),
-                }))
-              : template.stages,
-          })),
+          checklists: current.checklists.map(task => handOffTask(task, userId, choices.get('task:' + task.id) ?? task.assigneeId)),
+          checklistTemplates: current.checklistTemplates.map(template => handOffSetup(template, userId, choices.get('setup:' + template.id) ?? template.assigneeId)),
           clients: current.clients.map((client) => ({
             ...client,
             assignedBookkeeperIds: stripArrayId(client.assignedBookkeeperIds),
@@ -3795,7 +3736,7 @@ function App() {
         setSessionUser(null)
         setServerPersistenceEnabled(false)
         setDataSyncState('offline')
-        return
+        throw error
       }
       setDataSyncState('error')
       throw error

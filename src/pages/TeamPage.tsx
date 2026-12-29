@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ChevronDown, ChevronUp, Eye, MailPlus, Send, Trash2, X } from 'lucide-react'
+import { OffboardDialog } from '../components/OffboardDialog'
+import type { HandoffPlan } from '../../lib/team-handoff.js'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronDown, ChevronUp, Eye, MailPlus, Send, UserMinus, X } from 'lucide-react'
 import { useAppContext } from '../AppContext'
 import { highlightMatch } from '../lib/highlight'
 import { ListSearch } from '../components/ListSearch'
@@ -36,15 +38,18 @@ import {
   describeActivityAction,
   formatActivityTimestamp,
   localDateOnly,
+  getWeekLabel,
+  weekStartOf,
   relativeTime,
 } from '../lib/utils'
+import { isPayrollTestEmployee, payrollReviewLink } from '../../lib/payroll-review-notices.js'
 import { selectableClients } from '../lib/clientLifecycle'
 import { taskClientIdsForUser } from '../../lib/data-scope.js'
 
 const STAFF_ROLES = ['Owner', 'Accountant', 'Bookkeeper'] as const
 
 export function TeamPage() {
-  const { data, deleteTeamMember, ownerMode, setPreviewUserId, updateClient } = useAppContext()
+  const { data, deleteTeamMember, ownerMode, previewMode, sessionUser, setPreviewUserId, updateClient } = useAppContext()
   const navigate = useNavigate()
   const [members, setMembers] = useState<TeamMember[]>([])
   const [loading, setLoading] = useState(true)
@@ -369,21 +374,49 @@ export function TeamPage() {
     }
   }
 
-  const handleDelete = async (member: TeamMember) => {
-    // No barriers: the server reassigns their checklists, templates, and
-    // time entries to you so nothing is lost, strips them from every
-    // viewer / editor / assigned-team list, and revokes access immediately.
-    // This is destructive (can't be undone) but data survives via reassign.
-    const confirmed = window.confirm(
-      `Remove ${member.name} from the team?\n\nTheir checklists and time entries will be reassigned to you so nothing is lost. They'll be stripped from every viewer / editor / assigned-team list and lose access immediately. This can't be undone.`,
-    )
-    if (!confirmed) return
+  const [leaving, setLeaving] = useState<TeamMember | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [recent, setRecent] = useState('')
+  const confirmation = useRef<HTMLDivElement>(null)
+  const canManage = ownerMode && !previewMode
+  const former = (data.inactiveEmployees ?? []).filter(person => !isPayrollTestEmployee(person.id))
+  const weeks = useMemo(() => {
+    const result = new Map<string, Set<string>>()
+    const ids = new Set(data.inactiveEmployees?.map(person => person.id))
+    if (!canManage || !ids.size) return result
+    for (const entry of data.timeEntries ?? []) {
+      if (!ids.has(entry.employeeId)) continue
+      const dates = result.get(entry.employeeId) ?? new Set<string>()
+      dates.add(weekStartOf(entry.date))
+      result.set(entry.employeeId, dates)
+    }
+    return result
+  }, [canManage, data.inactiveEmployees, data.timeEntries])
+
+  useEffect(() => {
+    if (recent) confirmation.current?.focus()
+  }, [recent])
+
+  const cancelDeactivation = () => {
+    if (saving) return
+    setLeaving(null)
+  }
+
+  const deactivate = async (plan: HandoffPlan) => {
+    if (!leaving || saving || !canManage || leaving.id === sessionUser?.id) return
+    setSaving(true)
+    setFailure('')
     try {
-      await deleteTeamMember(member.id)
-      setMembers((current) => current.filter((entry) => entry.id !== member.id))
-      if (expandedId === member.id) setExpandedId(null)
+      await deleteTeamMember(leaving.id, plan)
+      setMembers(current => current.filter(member => member.id !== leaving.id))
+      setExpandedId(null)
+      setLeaving(null)
+      setRecent(leaving.name)
     } catch (error) {
-      window.alert(error instanceof ApiError ? error.message : 'Failed to remove member')
+      setFailure(error instanceof ApiError ? error.message : 'Could not confirm deactivation. Refresh Team to check access before trying again.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -489,6 +522,15 @@ export function TeamPage() {
         ) : null}
       </CollapsibleSection>
 
+      {canManage && leaving && (
+        <OffboardDialog key={leaving.id} leaving={leaving} saving={saving} failure={failure}
+          cancel={cancelDeactivation} confirm={deactivate} />
+      )}
+      {canManage && recent && (
+        <div ref={confirmation} tabIndex={-1} className="team-card team-deactivated" role="status">
+          <strong>{recent} is inactive.</strong> Their time is still on file. Review open work and repeating assignments in <Link to="/checklists">Tasks</Link>.
+        </div>
+      )}
       <CollapsibleSection kicker="Members" title="Team roster">
         {loading ? (
           <p className="team-muted">Loading team...</p>
@@ -809,13 +851,15 @@ export function TeamPage() {
                             Reset 2FA
                           </button>
                         ) : null}
-                        <button
-                          className="team-danger-button"
-                          onClick={() => handleDelete(member)}
-                          type="button"
-                        >
-                          <Trash2 size={14} /> Remove
-                        </button>
+                        {canManage && member.id !== sessionUser?.id && member.role !== 'owner' && (
+                          <button
+                            className="team-danger-button"
+                            onClick={() => { setFailure(''); setRecent(''); setLeaving(member) }}
+                            type="button"
+                          >
+                            <UserMinus size={15} /> Offboard
+                          </button>
+                        )}
                       </div>
 
                       <div className="team-activity">
@@ -894,6 +938,40 @@ export function TeamPage() {
           )
         })()}
       </CollapsibleSection>
+      {canManage && former.length > 0 && (
+        <CollapsibleSection kicker="Payroll history" title="Inactive team members" forceExpand={Boolean(recent)}>
+          <p className="team-muted">Choose a week to review recorded hours. Opening a week leaves the account inactive.</p>
+          <ul className="team-list">
+            {former.map(person => {
+              const dates = [...(weeks.get(person.id) ?? [])].sort().reverse()
+              return (
+                <li key={person.id} className="team-card team-former">
+                  <div>
+                    <strong>{person.name}</strong>
+                    <div className="team-muted">Inactive{person.inactiveAt ? ' since ' + new Date(person.inactiveAt).toLocaleDateString('en-US', { timeZone: 'America/New_York', dateStyle: 'medium' }) : ''}</div>
+                  </div>
+                  {dates.length ? (
+                    <div>
+                      <Link to={payrollReviewLink(dates[0], person.id)}
+                        aria-label={`Review ${person.name}'s hours for ${getWeekLabel(dates[0])}`}>
+                        Review hours for {getWeekLabel(dates[0])}
+                      </Link>
+                      {dates.length > 1 && (
+                        <details>
+                          <summary>Earlier weeks ({dates.length - 1})</summary>
+                          {dates.slice(1).map(date => (
+                            <Link key={date} to={payrollReviewLink(date, person.id)}>{getWeekLabel(date)}</Link>
+                          ))}
+                        </details>
+                      )}
+                    </div>
+                  ) : <span className="team-muted">No recorded hours</span>}
+                </li>
+              )
+            })}
+          </ul>
+        </CollapsibleSection>
+      )}
     </section>
   )
 }

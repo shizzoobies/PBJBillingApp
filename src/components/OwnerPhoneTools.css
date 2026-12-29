@@ -49,7 +49,7 @@
 }
 
 .timer-feedback-slot:empty { display: none; }
-dialog.start-timer-modal .timer-feedback-slot .qf-camera.floating {
+dialog:is(.start-timer-modal, .team-deactivate) .timer-feedback-slot .qf-camera.floating {
   position: static;
   width: 44px;
   height: 44px;

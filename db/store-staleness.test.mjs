@@ -1904,6 +1904,14 @@ function fakePostgres({
         throw failOn.error
       }
     }
+    if (trimmed.startsWith('select active, retained_opening from checklist_templates where id = $1 for share')) {
+      const rows = templateRows.filter((row) => row.id === params[0])
+      return { rows, rowCount: rows.length }
+    }
+    if (trimmed.startsWith('select id from users where id=any($1::text[]) and inactive_at is not null')) {
+      const rows = userRows.filter((row) => params[0].includes(row.id) && row.inactive_at != null)
+      return { rows, rowCount: rows.length }
+    }
     if (simulateChecklistUniqueness) {
       const simulated = simulateUniqueness(trimmed, params)
       if (simulated) return simulated
@@ -7860,7 +7868,32 @@ describe('one source of truth for a client team (file backend)', () => {
       await writeFile(localAuthPath, JSON.stringify(authState, null, 2))
     }
 
-    const result = await store.deleteTeamMember('emp-2', 'owner-1')
+    const state = JSON.parse(await readFile(localDataPath, 'utf8'))
+    const task = { id: 'closed', title: 'Filed', clientId: 'c1', dueDate: '2026-12-18', assigneeId: 'emp-2', viewerIds: ['emp-2'], items: [{ assigneeId: 'emp-2', done: true }] }
+    state.employees.push({ id: 'owner-1', name: 'Sample owner', role: 'Owner' })
+    state.timeEntries = [{ employeeId: 'emp-2', date: '2026-12-22', minutes: 65.5 }]
+    state.timesheetLocks = [{ userId: 'emp-2', month: '2026-12' }]
+    state.checklists = [task, { ...task, id: 'open', title: 'Open', items: [{ assigneeId: 'emp-2', done: true, subItems: [{ done: false }] }] }]
+    state.checklistTemplates = [{ ...task, retainedOpening: { source: { stages: [task] } } }]
+    await writeFile(localDataPath, JSON.stringify(state))
+    authState.users.push({ id: 'owner-1', name: 'Sample owner', role: 'owner' })
+    await writeFile(localAuthPath, JSON.stringify(authState))
+    const preview = await store.previewOffboard('emp-2')
+    const plan = { revision: preview.revision, transfers: preview.rows.map(({ key }) => ({ key, to: 'owner-1' })) }
+    expect(await store.deleteTeamMember('emp-2', 'owner-1', { ...plan, transfers: [] })).toEqual({ ok: false, reason: 'changed' })
+    const result = await store.deleteTeamMember('emp-2', 'owner-1', plan)
+    const saved = JSON.parse(await readFile(localDataPath, 'utf8'))
+    expect(saved.timeEntries).toEqual(state.timeEntries)
+    expect(saved.timesheetLocks).toEqual(state.timesheetLocks)
+    expect(saved.employees.map(person => person.id)).toEqual(['emp-1', 'owner-1'])
+    expect(saved.inactiveEmployees[0]).toMatchObject({ id: 'emp-2', inactiveAt: expect.any(String) })
+    expect(saved.checklists[0]).toMatchObject({ assigneeId: 'emp-2', items: task.items })
+    expect(saved.checklists[1]).toMatchObject({ assigneeId: 'owner-1', items: [{ assigneeId: 'owner-1' }] })
+    const kept = saved.checklistTemplates[0].retainedOpening.source.stages[0]
+    expect(kept).toMatchObject({ assigneeId: 'owner-1', viewerIds: [] })
+    expect(kept.items[0].assigneeId).toBe('owner-1')
+    expect(await store.deleteTeamMember('emp-2', 'other')).toEqual({ ok: false, reason: 'not_found' })
+    expect(JSON.parse(await readFile(localDataPath, 'utf8'))).toEqual(saved)
     expect(result).toEqual({ ok: true })
 
     const client = await clientFromDisk()
@@ -54972,6 +55005,7 @@ describe('open next step now (Postgres)', () => {
     ],
   }
   const template = {
+    active: true,
     id: 'tmpl-early',
     title: 'Monthly close',
     clientId: 'c1',
@@ -55168,6 +55202,7 @@ describe('open next step now (Postgres)', () => {
     // The fake's v3 index holds another case's step 2 on the same date, so the
     // REAL createChecklist insert raises 23505 exactly as production did.
     const fake = fakePostgres({
+      templateRows: [template],
       simulateChecklistUniqueness: true,
       pushChecklistRows: [
         { id: 'cl-twin', template_id: 'tmpl-early', due_date: '2026-10-31', stage_index: 1, pushed_to_checklist_id: null },
@@ -60661,11 +60696,12 @@ describe('skip a step (postgres branch)', () => {
   })
 
   it('the spawn after a skip inserts the notice through createChecklist ($18::jsonb), and a request body cannot', async () => {
-    const fake = fakePostgres({ clientRows: [{ id: 'c1', name: 'Acme', is_billing_master: false }] })
+    const fake = fakePostgres({ templateRows: [{ id: 'tmpl-email', active: true }], clientRows: [{ id: 'c1', name: 'Acme', is_billing_master: false }] })
     const pg = postgresStore(fake)
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
       const template = {
+        active: true,
         id: 'tmpl-email',
         title: 'Check email',
         clientId: 'c1',
@@ -60919,6 +60955,7 @@ describe('skip a step, round 1 (file backend)', () => {
 
 describe('skip a step, round 1 (postgres branch)', () => {
   const template = {
+    active: true,
     id: 'tmpl-email',
     title: 'Check email',
     clientId: 'c1',
@@ -61008,7 +61045,7 @@ describe('skip a step, round 1 (postgres branch)', () => {
       const result = await pg.openNextStageAfterPush('cl-s0', pushNotice)
       expect(result.reason).toBeNull()
       expect(created).toHaveLength(1)
-      expect(created[0].options).toEqual({ skipNotice: pushNotice })
+      expect(created[0].options).toEqual({ skipNotice: pushNotice, generationGuard: { active: true, revision: null } })
       expect(created[0].checklist).toMatchObject({ stageIndex: 1, assigneeId: 'emp-2', dueDate: '2026-10-31' })
       expect(result.spawned.skipNotice).toEqual(pushNotice)
 
@@ -61066,7 +61103,7 @@ describe('skip a step, round 1 (postgres branch)', () => {
   })
 
   it('reads the newest skip record of one checklist (not a push), and Open next step now uses it', async () => {
-    const fake = fakePostgres({ clientRows: [{ id: 'c1', name: 'Acme', is_billing_master: false }] })
+    const fake = fakePostgres({ templateRows: [template], clientRows: [{ id: 'c1', name: 'Acme', is_billing_master: false }] })
     const query = fake.pool.query.bind(fake.pool)
     fake.pool.query = async (text, params) => {
       if (/from checklist_skips\s+where checklist_id = \$1 and kind = 'skip'/i.test(String(text))) {
@@ -65407,5 +65444,37 @@ describe('private QuickBooks payroll storage', () => {
     store.pool = { query }
     expect(await store.getQboPayrollSource(periodStart, '2026-11-15')).toEqual(source)
     expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('from payroll_week_approvals'), [periodStart, '2026-11-14', [periodStart, '2026-11-08']])
+  })
+})
+
+describe('employee deactivation transaction', () => {
+  it('keeps completed history and transfers only unfinished assignments', async () => {
+    const statements = []
+    const client = {
+      async query(text, params) {
+        statements.push({ text, params })
+        if (text.includes('select id, name, role from users')) return { rows: [
+          { id: 'left', name: 'Departing', role: 'bookkeeper' }, { id: 'owner', name: 'Owner', role: 'owner' },
+          { id: 'replacement', name: 'Successor', role: 'bookkeeper' },
+        ] }
+        if (text.includes('select c.id, c.title')) return { rows: [
+          { id: 'done', title: 'Done', assigneeId: 'left', items: [{ id: 'one', done: false, subItems: [{ done: true }] }] },
+          { id: 'open', title: 'Open', assigneeId: 'left', items: [{ id: 'two', assigneeId: 'left', done: true, subItems: [{ done: false }] }] },
+        ] }
+        return { rowCount: 1, rows: [] }
+      },
+      release() {},
+    }
+    const store = new AppDataStore()
+    store.pool = { connect: async () => client, query: client.query }
+    const preview = await store.previewOffboard('left')
+    expect(preview.rows.map(row => row.key)).toEqual(['task:open'])
+    const plan = { revision: preview.revision, transfers: [{ key: 'task:open', to: 'replacement' }] }
+    expect(await store.deleteTeamMember('left', 'owner', plan)).toEqual({ ok: true })
+    expect(statements.find(q => q.text.includes('update checklists c set assignee_id')).params).toEqual([['open'], ['replacement'], 'left'])
+    expect(statements.find(q => q.text.includes('update checklist_items i set assignee_id')).params).toEqual([['two'], ['replacement'], 'left'])
+    expect(statements.some(q => /time_entries|timesheet_locks|payroll_week_locks/.test(q.text))).toBe(false)
+    expect(statements.some(q => q.text.includes('delete from user_sessions'))).toBe(true)
+    expect(statements.at(-1).text).toBe('commit')
   })
 })

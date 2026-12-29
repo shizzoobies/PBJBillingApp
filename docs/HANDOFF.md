@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-29. Local Offboard review only.** featreq-c2331d3b is In Progress on codex/offboard-dec29 with the earlier deactivation work. No production staff changes. See docs/plans/team-offboard-dec29.md. Proposal fix 14100174 deployed and Shipped. Leave acceptance to Brittany. Read legacy sent as New when listing open tickets.
+
 **2026-12-29. Local proposal review only.** featreq-49756289 is In Progress on codex/proposal-included-dec29. Stop for Alex before deployment. No live proposal edits or integration changes. See section 5.
 
 **2026-12-28. Accounts Receivable, release 2.** Follow Bookkeeping Review 36e822f1. Verify the AR page and production totals before marking featreq-17fdcf04 Shipped. Keep QuickBooks preview-only. These owner workflows do not send emails or change independent invoice settings.
@@ -1935,6 +1937,10 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-29. Local Team offboarding and live proposal fix
+
+Proposal fix 14100174 shipped via run 52549013794. Healthy 1410017, authenticated rollout ready with zero exits, matching public asset hashes and a Chrome check with fictional data. Historical container logs returned 403. Verified two indexed voice documents and 16 unchanged tools. The live proposal stayed in Draft. For featreq-931a9cc4 the recorded assignment followed weekly task creation, with the same assignee on the recurring setup. No notification rule was changed. Team stays local pending Alex's review.
 
 ### 2026-12-29. Proposal pricing and acceptance (local)
 

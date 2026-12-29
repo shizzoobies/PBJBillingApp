@@ -1,3 +1,5 @@
+import { applyTransfers, approvedTransfers, handoffPreview, readHandoff } from './team-offboard.js'
+import { handOffSetup, handOffTask } from '../lib/team-handoff.js'
 import { EMPLOYEE_REVIEW, isEmployeeReview, restoreEmployeeReviewTime } from '../lib/employee-review-time.js'
 import { FeedbackAttachmentLedger, FEEDBACK_ATTACHMENT_SCHEMA, withFeedbackLock } from './feedback-attachments.js'
 import { existsSync } from 'node:fs'
@@ -25192,6 +25194,10 @@ export class AppDataStore {
           if (!rows.length || rows[0].active !== generationGuard.active || (rows[0].retained_opening?.revision ?? null) !== generationGuard.revision) {
             throw new NothingScheduledError('The repeating setup changed. Refresh before starting this checklist.')
           }
+          // A generator may have read the old assignee just before offboarding committed.
+          const assignees = [nextChecklist.assigneeId, ...nextChecklist.items.map(item => item.assigneeId)].filter(Boolean)
+          const inactive = await client.query('select id from users where id=any($1::text[]) and inactive_at is not null', [assignees])
+          if (inactive.rowCount) throw new NothingScheduledError('Staff assignments changed. Refresh before starting this checklist.')
         }
         await client.query(
           `
@@ -25271,6 +25277,10 @@ export class AppDataStore {
     return enqueueFileOperation(localDataPath, async () => {
       const data = JSON.parse(await readFile(localDataPath, 'utf8'))
       if (generationGuard) {
+        const assignees = [nextChecklist.assigneeId, ...nextChecklist.items.map(item => item.assigneeId)].filter(Boolean)
+        if (data.inactiveEmployees?.some(person => assignees.includes(person.id))) {
+          throw new NothingScheduledError('Staff assignments changed. Refresh before starting this checklist.')
+        }
         const setup = data.checklistTemplates?.find(t => t.id === nextChecklist.templateId)
         if (!setup || setup.active !== generationGuard.active || (setup.retainedOpening?.revision ?? null) !== generationGuard.revision) {
           throw new NothingScheduledError('The repeating setup changed. Refresh before starting this checklist.')
@@ -25721,7 +25731,10 @@ export class AppDataStore {
     // path other instances do.
     let created
     try {
-      created = await this.createChecklist(spawn, carriesNotice ? { skipNotice } : {})
+      created = await this.createChecklist(spawn, {
+        ...(carriesNotice ? { skipNotice } : {}),
+        generationGuard: { active: currentSetup.active, revision: currentSetup.retainedOpening?.revision ?? null },
+      })
     } catch (error) {
       if (error?.code !== '23505') throw error
       // Another request created this next stage between our read and our insert.
@@ -29052,36 +29065,15 @@ export class AppDataStore {
     return this.regenerateMagicToken(userId)
   }
 
-  /**
-   * SOFT-delete a team member. The user row stays in the DB with an
-   * `inactive_at` timestamp set; their time entries (and any other
-   * historical attribution) remain pointed at them so the analytics
-   * pages' "include former team members" toggle has real data to show.
-   *
-   * What still happens:
-   *  - Active in-flight checklists / templates / template stages get
-   *    reassigned to the calling owner so work doesn't stall.
-   *  - Nullable per-item assignee fields are cleared.
-   *  - Viewer / editor / assigned_bookkeeper arrays drop the user id
-   *    (no lingering visibility).
-   *  - All of their sessions are revoked (logged out of every device).
-   *  - Their pending login tokens are revoked.
-   *  - Magic token nulled so any old emailed link goes dead.
-   *
-   * What changed from the prior hard-delete behaviour:
-   *  - Time entries STAY attributed to them (was: reassigned to owner).
-   *  - `time_entries.approved_by` STAYS pointed at them when they approved.
-   *  - Timesheet locks STAY (they're historical sign-offs).
-   *  - The user row itself stays.
-   *
-   * `ownerId` is the calling owner — still used as the new assignee for
-   * the FK-restricted active-work tables. Wrapped in a transaction so a
-   * partial failure doesn't leave a half-removed user.
-   *
-   * Returns { ok: true } on success or { ok: false, reason: 'not_found' }
-   * when the user doesn't exist (or is already inactive).
-   */
-  async deleteTeamMember(userId, ownerId) {
+  async previewOffboard(userId) {
+    if (this.pool) return handoffPreview(await readHandoff(this.pool, userId), userId)
+    const auth = await readJson(localAuthPath)
+    return handoffPreview({ ...await readJson(localDataPath), users: auth.users }, userId)
+  }
+
+  // Transfer only reviewed current and recurring assignments. Keep payroll and history.
+  async deleteTeamMember(userId, ownerId, plan) {
+    if (userId === ownerId) return { ok: false, reason: 'not_found' }
     const inactiveAt = nowIso()
 
     if (this.pool) {
@@ -29089,32 +29081,14 @@ export class AppDataStore {
       try {
         await client.query('begin')
 
-        // Reassign every NOT NULL assignee_id FK to the owner so the
-        // remaining active work has an actual assignee. The user row
-        // STAYS so historical attribution survives.
-        await client.query(
-          `update checklists set assignee_id = $1 where assignee_id = $2 and deleted_at is null`,
-          [ownerId, userId],
-        )
-        await client.query(
-          `update checklist_templates set assignee_id = $1 where assignee_id = $2`,
-          [ownerId, userId],
-        )
-        await client.query(
-          `update checklist_template_stages set assignee_id = $1 where assignee_id = $2`,
-          [ownerId, userId],
-        )
-
-        // Per-item assignee columns are nullable text — clear so the
-        // owner sees an unassigned step rather than a ghost name.
-        await client.query(
-          `update checklist_items set assignee_id = null where assignee_id = $1`,
-          [userId],
-        )
-        await client.query(
-          `update checklist_template_items set assignee_id = null where assignee_id = $1`,
-          [userId],
-        )
+        const inventory = await readHandoff(client, userId, true)
+        const preview = handoffPreview(inventory, userId)
+        const choices = approvedTransfers(preview, plan)
+        if (!choices || !inventory.users.some(u => u.id === ownerId && u.role === 'owner')) {
+          await client.query('rollback')
+          return { ok: false, reason: preview ? 'changed' : 'not_found' }
+        }
+        await applyTransfers(client, inventory, userId, choices)
 
         // Strip from every visibility array — they shouldn't see new
         // anything. (Historical attribution doesn't depend on these.)
@@ -29146,6 +29120,8 @@ export class AppDataStore {
           [userId],
         )
 
+        await client.query('delete from pending_two_factor where user_id = $1', [userId])
+
         // Revoke sessions + magic tokens so the user can't continue
         // using an open tab and any stale email link won't work.
         await client.query(`delete from sessions where user_id = $1`, [userId])
@@ -29164,17 +29140,6 @@ export class AppDataStore {
           [userId, inactiveAt],
         )
 
-        // Check the update touched a row (i.e. the user existed AND was
-        // active). If not, this was a no-op — return not_found so the
-        // caller can show a proper error.
-        const verify = await client.query(
-          `select 1 from users where id = $1 and inactive_at is not null`,
-          [userId],
-        )
-        if (!verify.rowCount) {
-          await client.query('rollback')
-          return { ok: false, reason: 'not_found' }
-        }
         await client.query('commit')
         return { ok: true }
       } catch (error) {
@@ -29185,52 +29150,49 @@ export class AppDataStore {
       }
     }
 
-    // File mode: mirror the cleanup on the in-memory JSON shape.
-    const data = await readJson(localDataPath)
+    return enqueueFileOperation(localDataPath, () =>
+      enqueueFileOperation(localAuthPath, () => this._offboardFile(userId, ownerId, plan, inactiveAt)))
+  }
+
+  async _offboardFile(userId, ownerId, plan, inactiveAt) {
+    // Both file queues are already held. Do not enqueue another read or write.
+    const authState = JSON.parse(await readFile(localAuthPath, 'utf8'))
+    const target = (authState.users ?? []).find((user) => user.id === userId)
+    if (!target || target.inactiveAt) {
+      return { ok: false, reason: 'not_found' }
+    }
+    const previousData = await readFile(localDataPath, 'utf8')
+    const data = JSON.parse(previousData)
+    const preview = handoffPreview({ ...data, users: authState.users }, userId)
+    const choices = approvedTransfers(preview, plan)
+    if (!choices || !authState.users.some(u => u.id === ownerId && !u.inactiveAt && u.role === 'owner')) {
+      return { ok: false, reason: 'changed' }
+    }
+    const member = data.employees?.find((person) => person.id === userId)
+    if (member) {
+      data.employees = data.employees.filter((person) => person.id !== userId)
+      data.inactiveEmployees = [
+        { ...member, inactiveAt },
+        ...(data.inactiveEmployees ?? []).filter((person) => person.id !== userId),
+      ]
+    }
 
     const stripArrayId = (arr) =>
       Array.isArray(arr) ? arr.filter((id) => id !== userId) : arr ?? []
 
-    const reassignChecklist = (checklist) => ({
-      ...checklist,
-      // Only reassign active (non-recycled) checklists; recycled ones
-      // are historical and should stay attributed.
-      assigneeId:
-        checklist.assigneeId === userId && !checklist.deletedAt
-          ? ownerId
-          : checklist.assigneeId,
-      viewerIds: stripArrayId(checklist.viewerIds),
-      editorIds: stripArrayId(checklist.editorIds),
-      items: Array.isArray(checklist.items)
-        ? checklist.items.map((item) =>
-            item && item.assigneeId === userId ? { ...item, assigneeId: null } : item,
-          )
-        : checklist.items,
-    })
-
-    data.checklists = (data.checklists ?? []).map(reassignChecklist)
-    data.recycledChecklists = (data.recycledChecklists ?? []).map(reassignChecklist)
-
-    data.checklistTemplates = (data.checklistTemplates ?? []).map((template) => ({
-      ...template,
-      assigneeId: template.assigneeId === userId ? ownerId : template.assigneeId,
-      viewerIds: stripArrayId(template.viewerIds),
-      editorIds: stripArrayId(template.editorIds),
-      items: Array.isArray(template.items)
-        ? template.items.map((item) =>
-            item && item.assigneeId === userId ? { ...item, assigneeId: null } : item,
-          )
-        : template.items,
-      stages: Array.isArray(template.stages)
-        ? template.stages.map((stage) => ({
-            ...stage,
-            assigneeId: stage.assigneeId === userId ? ownerId : stage.assigneeId,
-            viewerIds: stripArrayId(stage.viewerIds),
-            editorIds: stripArrayId(stage.editorIds),
-          }))
-        : template.stages,
+    data.checklists = (data.checklists ?? []).map(task =>
+      handOffTask(task, userId, choices.get('task:' + task.id)))
+    data.recycledChecklists = (data.recycledChecklists ?? []).map((task) => ({
+      ...task, viewerIds: stripArrayId(task.viewerIds), editorIds: stripArrayId(task.editorIds),
     }))
 
+    data.checklistTemplates = (data.checklistTemplates ?? []).map(template => {
+      const next = handOffSetup(template, userId, choices.get('setup:' + template.id))
+      if (next.retainedOpening && JSON.stringify(next.retainedOpening) !== JSON.stringify(template.retainedOpening)) {
+        next.retainedOpening.revision = randomUUID()
+      }
+      return next
+    })
     data.clients = (data.clients ?? []).map((client) => ({
       ...client,
       assignedBookkeeperIds: stripArrayId(client.assignedBookkeeperIds),
@@ -29240,13 +29202,7 @@ export class AppDataStore {
     // NOTE: time entries + timesheet locks are NOT touched. They stay
     // attributed to the (now inactive) user so analytics preserve history.
 
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-
-    const authState = await readJson(localAuthPath)
-    const target = (authState.users ?? []).find((user) => user.id === userId)
-    if (!target || target.inactiveAt) {
-      return { ok: false, reason: 'not_found' }
-    }
+    authState.pendingTwoFactor = (authState.pendingTwoFactor ?? []).filter(entry => entry.userId !== userId)
     target.inactiveAt = inactiveAt
     target.magicToken = null
     target.tokenRevokedAt = inactiveAt
@@ -29257,7 +29213,24 @@ export class AppDataStore {
     authState.loginTokens = (authState.loginTokens ?? []).filter(
       (token) => token.userId !== userId,
     )
-    await writeFile(localAuthPath, JSON.stringify(authState, null, 2))
+    // Prepare both files before replacing either. Both queues remain held
+    // through recovery if the second replacement fails.
+    const stagedData = localDataPath + '.' + randomUUID()
+    const stagedAuth = localAuthPath + '.' + randomUUID()
+    try {
+      await fsWriteFile(stagedData, JSON.stringify(data, null, 2), { mode: 0o600 })
+      await fsWriteFile(stagedAuth, JSON.stringify(authState, null, 2), { mode: 0o600 })
+      await rename(stagedData, localDataPath)
+      try {
+        await rename(stagedAuth, localAuthPath)
+      } catch (error) {
+        await fsWriteFile(stagedData, previousData, { mode: 0o600 })
+        await rename(stagedData, localDataPath)
+        throw error
+      }
+    } finally {
+      await Promise.allSettled([rm(stagedData, { force: true }), rm(stagedAuth, { force: true })])
+    }
     return { ok: true }
   }
 

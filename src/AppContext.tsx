@@ -651,7 +651,7 @@ export type AppContextValue = {
    * on local state so the UI updates immediately. Re-throws on failure so
    * the caller (TeamPage) can surface an error toast.
    */
-  deleteTeamMember: (userId: string) => Promise<void>
+  deleteTeamMember: (userId: string, plan: import('../lib/team-handoff.js').HandoffPlan) => Promise<void>
   updateClientPlan: (clientId: string, billingMode: BillingMode, planId: string | null) => void
   updateClient: (clientId: string, patch: Partial<Client>) => void
   deleteClient: (clientId: string) => void

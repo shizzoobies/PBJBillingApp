@@ -1915,7 +1915,7 @@ export function describeActivityAction(action: string): string {
     case 'team_link_restored':
       return 'restored access for'
     case 'team_removed':
-      return 'removed'
+      return 'deactivated'
     case 'client_profile_updated':
       return 'updated client profile'
     case 'client_team_updated':

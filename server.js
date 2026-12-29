@@ -20920,6 +20920,20 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    const offboardMatch = normalizedPath.match(/^\/api\/team\/([^/]+)\/offboard$/)
+    if (offboardMatch && request.method === 'GET') {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || session.user.id === offboardMatch[1]) {
+        sendJson(response, 403, { error: 'Only owners can review departing staff.' })
+        return
+      }
+      const review = await appDataStore.previewOffboard(offboardMatch[1])
+      response.setHeader('Cache-Control', 'no-store')
+      sendJson(response, review ? 200 : 404, review ?? { error: 'Active staff member not found.' })
+      return
+    }
+
     const teamDeleteMatch = normalizedPath.match(/^\/api\/team\/([^/]+)$/)
     if (teamDeleteMatch && request.method === 'DELETE') {
       const session = await requireSession(request, response)
@@ -20939,11 +20953,17 @@ const server = createServer(async (request, response) => {
         return
       }
 
-      // Pass the calling owner's id so the store can reassign FK-blocking
-      // references (checklists, templates, time entries) onto them in the
-      // same transaction as the user-row delete. No more "has_checklists"
-      // rejection — the cleanup happens inline.
-      const result = await appDataStore.deleteTeamMember(userId, session.user.id)
+      // Deactivate access and transfer unfinished work. Time stays with its original employee.
+      const plan = await readJsonBody(request)
+      if (!plan?.revision || !Array.isArray(plan.transfers)) {
+        sendJson(response, 400, { error: 'Review the current assignments before offboarding.' })
+        return
+      }
+      const result = await appDataStore.deleteTeamMember(userId, session.user.id, plan)
+      if (!result.ok && result.reason === 'changed') {
+        sendJson(response, 409, { error: 'Work or staff changed. Close Offboard and reopen it to review the latest assignments.' })
+        return
+      }
       if (!result.ok) {
         sendJson(response, 404, { error: 'Team member not found' })
         return

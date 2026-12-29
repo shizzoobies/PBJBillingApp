@@ -4622,6 +4622,29 @@ td strong {
   background: #faf6f2;
 }
 
+.team-deactivate {
+  width: min(29rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 1.6rem);
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+}
+
+.team-deactivate::backdrop { background: rgb(30 15 32 / 55%); }
+.team-deactivate h2 { margin: 0; font-size: 1.3rem; }
+.team-deactivate p { margin-block: 1rem; }
+.team-deactivated, .team-former { padding: 1rem; }
+.team-deactivate, .team-deactivated, .team-former { overflow-wrap: anywhere; line-height: 1.5; }
+.team-former { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.team-former .team-muted { margin-top: .25rem; }
+.team-former a, .team-deactivated a { color: #85204a; font-weight: 650; text-decoration: underline; }
+.team-former a { display: block; padding-block: .35rem; }
+.team-former summary { padding-block: .35rem; cursor: pointer; }
+.team-former details { max-height: 14rem; overflow: auto; padding: .25rem; }
+
 .team-danger-button {
   display: inline-flex;
   align-items: center;

@@ -1,0 +1,36 @@
+.team-deactivate.offboard {
+  width: min(45rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  overflow: hidden;
+}
+
+.offboard[open] { display: flex; flex-direction: column; }
+.offboard header, .offboard footer, .offboard-scroll { padding: 1rem clamp(.85rem, 3vw, 1.5rem); }
+.offboard header { border-bottom: 1px solid var(--line); }
+.offboard footer { border-top: 1px solid var(--line); }
+.offboard-scroll { overflow: auto; overscroll-behavior: contain; font-size: .91rem; }
+.offboard p { margin: 0 0 .8rem; }
+.offboard .section-kicker { margin-bottom: .25rem; }
+.offboard-warning { padding: .85rem; color: #613907; background: #fff8eb; border-radius: var(--radius-sm); }
+.offboard-warning p { margin: .3rem 0 0; }
+.offboard-counts { display: flex; gap: .7rem; margin: .85rem 0; font-weight: 700; color: #792048; }
+.offboard-counts span { padding: .22rem .55rem; background: #f9edf1; border-radius: var(--radius-sm); }
+.offboard-fields, .offboard-row { display: grid; gap: .6rem; align-items: center; }
+.offboard input, .offboard select { width: 100%; min-width: 0; min-height: 42px; padding: .45rem; background: white; color: var(--ink); border: 1px solid #ab97aa; border-radius: var(--radius-sm); font-size: .88rem; }
+.offboard select[aria-invalid=true] { border: 2px solid #a62749; }
+.offboard-client { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 1rem; }
+.offboard-row { padding: .75rem; }
+.offboard-row:first-child { background: #f6f2f6; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.offboard-row + .offboard-row { border-top: 1px solid var(--line); }
+.offboard-row h3 { margin: 0; font-size: 1rem; }
+.offboard-row summary { color: #792048; cursor: pointer; padding: .25rem 0; }
+.offboard-sub { color: var(--muted); font-size: .84rem; }
+.offboard-to { color: #792048; }
+.offboard-buttons { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.offboard-buttons span { font-size: .84rem; }
+.offboard-buttons .primary-action { margin-left: auto; }
+@media (min-width: 580px) {
+  .offboard-row { grid-template-columns: minmax(0, 1fr) minmax(12rem, 39%); }
+  .offboard-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
