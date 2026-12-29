@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-29. Client Recap after Offboard.** Offboard 24e5ddf0 shipped and was verified live. The local recap correction on codex/recap-staff-dec29 keeps former staff in owner reports. Check live health and Updates for release status. No data repair or reactivation is needed.
+
 **2026-12-29. Local Offboard review only.** featreq-c2331d3b is In Progress on codex/offboard-dec29 with the earlier deactivation work. No production staff changes. See docs/plans/team-offboard-dec29.md. Proposal fix 14100174 deployed and Shipped. Leave acceptance to Brittany. Read legacy sent as New when listing open tickets.
 
 **2026-12-29. Local proposal review only.** featreq-49756289 is In Progress on codex/proposal-included-dec29. Stop for Alex before deployment. No live proposal edits or integration changes. See section 5.
@@ -1937,6 +1939,10 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-29. Former staff in Client Recap
+
+After offboarding, owner recaps used only active staff and showed past time under Other. Include the inactive roster only in the owner report lookup for names, roles and rate resolution. Keep assignments and non-owner responses unchanged. The initial read-only December comparison found 11 affected client recaps. No timesheet or invoice edits. See docs/plans/client-recap-former-staff.md.
 
 ### 2026-12-29. Local Team offboarding and live proposal fix
 
