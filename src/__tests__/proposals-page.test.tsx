@@ -864,7 +864,9 @@ describe('the proposal editor', () => {
   it('a retired line offers Remove instead of an override, and Remove drops its selection (review I3)', async () => {
     api.getProposalRequest = vi.fn(async () => RETIRED_LINE_PROPOSAL)
     renderEditor('/proposals/prop-4')
-    await screen.findByText('Old add-on')
+    await screen.findByRole('button', { name: 'Old add-on' })
+    expect(screen.getByText('Retired service')).toBeTruthy()
+    expect(screen.queryByLabelText(/Included at no additional charge for Monthly: Old add-on/)).toBeNull()
     expect(screen.queryByLabelText('Override Monthly: Old add-on')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
@@ -1390,10 +1392,21 @@ describe('Accept and Decline', () => {
       await screen.findByText('Partly priced: 1 line is not yet priced and left out of these totals.'),
     ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    expect(
-      await screen.findByText('Some lines are not yet priced - price them on the Estimate tab first.'),
-    ).toBeTruthy()
+    const warning = screen.getByRole('region', { name: 'Pricing needed' })
+    expect(within(warning).getByRole('button', { name: 'Reconciliations' })).toBeTruthy()
+    expect(document.activeElement?.id).toBe('estimate-line-1')
+    expect(document.activeElement?.textContent).toContain('Reconciliations')
     expect(confirm).not.toHaveBeenCalled()
+    expect(api.acceptProposalRequest).not.toHaveBeenCalled()
+  })
+
+  it('includes only the chosen service through the existing save queue', async () => {
+    api.getProposalRequest = vi.fn(async () => PARTLY_PRICED)
+    renderEditor()
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Included at no additional charge for Reconciliations/ }))
+    await waitFor(() => expect(api.updateProposalRequest).toHaveBeenCalledWith('prop-1', {
+      selections: [...PROPOSAL.selections, { serviceId: 'reconciliations', included: true }],
+    }))
     expect(api.acceptProposalRequest).not.toHaveBeenCalled()
   })
 

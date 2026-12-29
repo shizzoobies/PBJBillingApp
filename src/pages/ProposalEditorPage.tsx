@@ -10,7 +10,6 @@ import { workableClients } from '../lib/clientLifecycle'
 import { partyRecipientDetails } from '../../lib/invoice-recipients.js'
 import { engagementInstantLabel, refusedEngagementId } from '../lib/engagements'
 import {
-  PROPOSAL_NOT_PRICED_MESSAGE,
   defaultProposalPricing,
   formatProposalMoney,
   unpricedProposalLines,
@@ -539,6 +538,18 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
     })
 
   const tab = resolveProposalTab(searchParams.get('tab'))
+  const pendingLine = useRef<string | null>(null)
+  const focusLine = (id: string) => {
+    const row = document.getElementById(id)
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }
+  useEffect(() => {
+    if (tab === 'estimate' && pendingLine.current) {
+      focusLine(pendingLine.current)
+      pendingLine.current = null
+    }
+  }, [tab])
   const setTab = (next: ProposalTab) => {
     const params = new URLSearchParams(searchParams)
     params.set('tab', next)
@@ -601,12 +612,21 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
   // stage 3 it writes nothing to any client: a prospect becomes a client, and an
   // existing client gets the fee, plans and software, only when the engagement
   // letter is marked signed. One question, then.
+  const blockers = unpricedProposalLines(proposal?.pricingSnapshot)
+  const reviewLine = (line: typeof blockers[number]) => {
+    const id = `estimate-line-${proposal?.pricingSnapshot?.lines.indexOf(line)}`
+    if (tab === 'estimate') focusLine(id)
+    else {
+      pendingLine.current = id
+      setTab('estimate')
+    }
+  }
   const accept = () => {
     if (!proposal) return
     // A line not yet priced (a count only asked on a call, a rate at zero) would
     // make the client's fee a partial total: price it first (the server refuses too).
-    if (unpricedProposalLines(proposal.pricingSnapshot).length > 0) {
-      setError(PROPOSAL_NOT_PRICED_MESSAGE)
+    if (blockers.length > 0) {
+      reviewLine(blockers[0])
       return
     }
     const totals = proposal.pricingSnapshot?.totals
@@ -867,6 +887,23 @@ function ProposalEditor({ proposalId }: { proposalId: string }) {
         <p className="form-error" role="alert">
           {error}
         </p>
+      ) : null}
+      {(proposal.status === 'draft' || proposal.status === 'sent') && blockers.length > 0 ? (
+        <section className="proposal-blockers" aria-label="Pricing needed">
+          <strong role="status">
+            {blockers.length === 1 ? 'Review 1 service before accepting' : `Review ${blockers.length} services before accepting`}
+          </strong>
+          <ul>
+            {blockers.map((line, index) => (
+              <li key={line.serviceId ?? index}>
+                <button type="button" onClick={() => reviewLine(line)}>
+                  {line.name}{line.tier ? ` (${line.tier})` : ''}
+                </button>
+                {line.flag === 'retired' ? 'Retired service' : 'Not yet priced'}
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {notice ? (
         <p className="empty-state">

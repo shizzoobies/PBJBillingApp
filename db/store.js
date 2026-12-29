@@ -31725,6 +31725,7 @@ export class AppDataStore {
           group: line.group ?? null,
           name: String(line.name ?? ''),
           amount: Number(line.amount) || 0,
+          ...(line.included === true ? { included: true } : {}),
           cadence: line.cadence ?? null,
           role: typeof role === 'string' && role ? role : null,
           hours: Number.isFinite(Number(hours)) && hours !== null ? Number(hours) : null,

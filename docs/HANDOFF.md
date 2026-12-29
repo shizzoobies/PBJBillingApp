@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-29. Local proposal review only.** featreq-49756289 is In Progress on codex/proposal-included-dec29. Stop for Alex before deployment. No live proposal edits or integration changes. See section 5.
+
 **2026-12-28. Accounts Receivable, release 2.** Follow Bookkeeping Review 36e822f1. Verify the AR page and production totals before marking featreq-17fdcf04 Shipped. Keep QuickBooks preview-only. These owner workflows do not send emails or change independent invoice settings.
 
 **2026-12-28. Bookkeeping Review, release 1.** Approved with one private owner history table. Verify featreq-45a2e4b1 live before marking Shipped. Accounts Receivable stays local until the first release passes. Keep QuickBooks sends and automatic emails off. See [plan](plans/practice-review-ar-dec28.md).
@@ -1933,6 +1935,10 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-29. Proposal pricing and acceptance (local)
+
+A zero count left Support with collections unresolved. The editor now lists blockers and links to Estimate. Owners can explicitly include catalog services without an extra charge. Existing prices, overrides and estimated hours survive the choice. Both stores use existing selection and snapshot JSON. No schema change. See docs/plans/proposal-included-dec29.md. Keep the ticket In Progress until release and live checks.
 
 **2026-12-28. Accounts Receivable.** Uses PBJ invoices for aging and 30-day forecasts. Promises and follow-ups use the private owner history table. Reminder text is draft-only. No changes to payroll or mail jobs.
 

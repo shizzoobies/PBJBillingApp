@@ -351,9 +351,12 @@ describe('accepting and declining', () => {
   // it prices at $0, and accepting would bill the client a partial total.
   it('refuses with a 409 not_priced while any line is not yet priced, BEFORE the store accepts', () => {
     const text = accept()
-    const guard = text.indexOf('unpricedProposalLines(toAccept.pricingSnapshot).length > 0')
+    const guard = text.indexOf('const blockers = unpricedProposalLines(toAccept?.pricingSnapshot)')
+    expect(text).toContain('if (blockers.length > 0)')
+    expect(text).toContain('const unpriced = blockers.map(')
     expect(guard).toBeGreaterThan(-1)
-    expect(text).toContain("sendJson(response, 409, { error: 'not_priced', message: PROPOSAL_NOT_PRICED_MESSAGE })")
+    expect(text).toContain("sendJson(response, 409, { error: 'not_priced', unpriced, message:")
+    expect(text).toContain("unpriced.join(', ')")
     expect(guard).toBeLessThan(text.indexOf('appDataStore.acceptProposal('))
   })
 

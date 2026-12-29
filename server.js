@@ -16409,8 +16409,10 @@ const server = createServer(async (request, response) => {
       // A line not yet priced (a count only asked on a call, a role rate at zero)
       // would make the client's fee a partial total: refused until it is priced.
       const toAccept = await appDataStore.getProposal(proposalAcceptMatch[1])
-      if (toAccept && unpricedProposalLines(toAccept.pricingSnapshot).length > 0) {
-        sendJson(response, 409, { error: 'not_priced', message: PROPOSAL_NOT_PRICED_MESSAGE })
+      const blockers = unpricedProposalLines(toAccept?.pricingSnapshot)
+      if (blockers.length > 0) {
+        const unpriced = blockers.map((line) => line.tier ? `${line.name} (${line.tier})` : line.name)
+        sendJson(response, 409, { error: 'not_priced', unpriced, message: `${PROPOSAL_NOT_PRICED_MESSAGE} ${unpriced.join(', ')}` })
         return
       }
       let result

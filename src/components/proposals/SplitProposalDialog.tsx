@@ -3,7 +3,7 @@ import { formatProposalMoney, isNoChargeLine } from '../../../lib/proposal-prici
 import {
   SPLIT_LEAVE_ONE,
   splitLineTotals,
-  splitTotalsWords,
+  splitPartWords,
 } from '../../../lib/proposal-split.js'
 import type { PricedLine, Proposal } from '../../lib/types'
 
@@ -134,13 +134,13 @@ export function SplitProposalDialog({
             <strong>Stays on this proposal:</strong>{' '}
             {staying.length === 0
               ? 'nothing'
-              : `${staying.length} ${staying.length === 1 ? 'line' : 'lines'} · ${splitTotalsWords(splitLineTotals(staying))}`}
+              : `${staying.length} ${staying.length === 1 ? 'line' : 'lines'} · ${splitPartWords({ pricingSnapshot: { lines: staying, totals: splitLineTotals(staying) } })}`}
           </p>
           <p data-testid="split-moves">
             <strong>Moves to the new proposal:</strong>{' '}
             {moving.length === 0
               ? 'nothing yet'
-              : `${moving.length} ${moving.length === 1 ? 'line' : 'lines'} · ${splitTotalsWords(splitLineTotals(moving))}`}
+              : `${moving.length} ${moving.length === 1 ? 'line' : 'lines'} · ${splitPartWords({ pricingSnapshot: { lines: moving, totals: splitLineTotals(moving) } })}`}
           </p>
           </div>
           {everything ? (

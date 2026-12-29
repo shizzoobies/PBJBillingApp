@@ -14360,6 +14360,95 @@ details.invoice-run-sent ul,
   padding: 6px 0 0 24px;
 }
 
+.proposal-blockers {
+  padding: 14px 18px;
+  background: #fff8eb;
+  color: #613907;
+  border-left: 4px solid #b87014;
+  border-radius: var(--radius-sm);
+}
+
+.proposal-blockers ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.proposal-blockers li, .proposal-inclusion {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+
+.proposal-blockers button, .proposal-price-help button {
+  padding: 4px 0;
+  text-align: left;
+  min-height: 30px;
+  background: transparent;
+  border: none;
+  color: #792048;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.proposal-lines tr:focus {
+  outline: 2px solid #792048;
+  outline-offset: -2px;
+}
+
+.proposal-needs-price {
+  background: #fff8eb;
+  color: #613907;
+}
+
+.proposal-inclusion {
+  flex-wrap: nowrap;
+  min-height: 38px;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.proposal-inclusion input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  accent-color: #792048;
+}
+
+.proposal-lines td:last-child input {
+  width: 8rem;
+  max-width: 100%;
+}
+
+@media (max-width: 760px) {
+  .proposal-lines, .proposal-lines tbody, .proposal-lines tr, .proposal-lines td {
+    display: block;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .proposal-lines tr {
+    border-bottom: 1px solid var(--line);
+    padding: 8px;
+  }
+
+  .proposal-lines.report-table td {
+    border: 0;
+    padding: 4px;
+  }
+
+  .proposal-lines td:empty {
+    display: none;
+  }
+}
+
 .proposal-line-formula {
   color: var(--muted);
   font-size: 12px;

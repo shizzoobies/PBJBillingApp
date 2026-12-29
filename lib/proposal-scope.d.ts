@@ -1,6 +1,6 @@
 import type { PricedLine, ProposalGroup, ProposalCadence, ProposalService, ProposalSelection } from './proposal-pricing.js'
 
-export type ScopeLine = Pick<PricedLine, 'name' | 'group' | 'cadence' | 'tier' | 'amount' | 'flag' | 'role' | 'hours' | 'count'> & { catalogServiceId?: string }
+export type ScopeLine = Pick<PricedLine, 'name' | 'group' | 'cadence' | 'tier' | 'amount' | 'flag' | 'role' | 'hours' | 'count' | 'included'> & { catalogServiceId?: string }
 export type OriginalScopeLine = ScopeLine & { serviceId: string }
 export type ScopeOriginal = { sourceId: string; lines: OriginalScopeLine[] }
 export const SCOPE_FREQUENCIES: readonly ['Monthly', 'Annual', 'One time', 'Cleanup', 'Software']

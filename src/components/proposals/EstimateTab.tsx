@@ -217,7 +217,7 @@ export function EstimateTab({
           <h3>What they told you</h3>
           <div className="form-grid two-col">
             {pricing.inputs.map((input) => (
-              <label className={fieldClass('field', highlight.has(`input:${input.key}`))} key={input.key}>
+              <label id={`estimate-input-${input.key}`} className={fieldClass('field', highlight.has(`input:${input.key}`))} key={input.key}>
                 <span>{input.label}</span>
                 <SavingNumberInput
                   ariaLabel={input.label}
@@ -272,20 +272,51 @@ export function EstimateTab({
                       (entry) => entry.serviceId === line.serviceId,
                     )
                     const retired = line.flag === 'retired'
-                    // A line at or below $0 is "Not yet priced", never $0.00 -
-                    // the same rule the PDF and the letter apply. A hand-set
-                    // override above zero is a real price and shows as one.
-                    // A software plan with no charge (Bill Pay Basic) says so.
+                    const service = pricing.services.find((row) => row.id === line.serviceId)
+                    const driver = pricing.inputs.find((input) => input.key === service?.inputKey)
+                    const canInclude = selection && !selection.scopeLine && !retired && service?.active &&
+                      service.pricing !== 'software' && line.group !== 'Software'
                     const noCharge = isNoChargeLine(line)
                     const notYetPriced = !(line.amount > 0) && !noCharge
                     return (
-                      <tr key={line.serviceId ?? index}>
+                      <tr key={line.serviceId ?? index} id={`estimate-line-${index}`} tabIndex={-1}
+                        className={notYetPriced ? 'proposal-needs-price' : undefined}>
                         <td>
                           <strong>{line.tier ? `${line.name} (${line.tier})` : line.name}</strong>
-                          <div className="proposal-line-formula">{selection?.scopeLine ? scopeFrequency(line) : line.formula}</div>
+                          {(!line.included || locked || selection?.scopeLine) && (
+                            <div className="proposal-line-formula">{selection?.scopeLine ? scopeFrequency(line) : line.formula}</div>
+                          )}
                           {line.flag && !retired && line.flag !== 'no-rate' ? (
                             <div className="form-error">{FLAG_NOTES[line.flag] ?? line.flag}</div>
                           ) : null}
+                          {canInclude && !locked && notYetPriced && (
+                            <div className="proposal-price-help">
+                              {driver && !(proposal.inputs[driver.key] > 0) ? (
+                                <>
+                                  <button type="button" onClick={() => {
+                                    const input = document.getElementById(`estimate-input-${driver.key}`)?.querySelector('input')
+                                    input?.focus({ preventScroll: true })
+                                    input?.scrollIntoView({ block: 'center', behavior: 'instant' })
+                                  }}>Edit {driver.label}</button>
+                                  {' or enter an override.'}
+                                </>
+                              ) : 'Enter a price in Override or check the box below.'}
+                            </div>
+                          )}
+                          {canInclude && !locked && (
+                            <label className="proposal-inclusion">
+                              <input type="checkbox" checked={line.included === true}
+                                aria-label={`Included at no additional charge for ${label}`}
+                                onChange={(event) => {
+                                  const included = event.currentTarget.checked
+                                  saveSelections((selections) => updateSelection(selections, selection.serviceId, {
+                                    included: included ? true : null,
+                                  }))
+                                }}
+                              />
+                              Included at no additional charge
+                            </label>
+                          )}
                         </td>
                         <td className="proposal-line-amount">
                           {noCharge
@@ -295,7 +326,7 @@ export function EstimateTab({
                               : formatProposalMoney(line.amount)}
                         </td>
                         <td>
-                          {selection?.scopeLine ? 'Original service line' : retired ? (
+                          {selection?.scopeLine ? 'Original service line' : line.included ? null : retired ? (
                             <button
                               type="button"
                               className="ghost-action"

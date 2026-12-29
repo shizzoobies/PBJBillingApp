@@ -89,6 +89,7 @@ export type ProposalSelection = {
   quantity?: number
   flatAmount?: number
   override?: number
+  included?: true
   payrollRun?: PayrollRun
   includeBonus?: boolean
   includeReview?: boolean
@@ -103,6 +104,7 @@ export type PricedLine = {
   tier: ProposalTier | null
   cadence: ProposalCadence | null
   amount: number
+  included?: true
   computedAmount: number
   formula: string
   flag: 'unknown-input' | 'needs-count' | 'invalid-input' | 'no-rate' | 'retired' | null
@@ -192,9 +194,9 @@ export declare function snapshotHoursByRole(
 
 /** The software figures a priced snapshot's lines carry, by service id (`softwareLocks`). */
 export declare function softwareLocksOf(lines: readonly Partial<PricedLine>[] | null | undefined): SoftwareLocks
-/** An unflagged $0 Software line: "No charge", where any other $0 line is "Not yet priced". */
+/** A free software plan or a service explicitly included at no additional charge. */
 export declare function isNoChargeLine(
-  line: Pick<PricedLine, 'amount' | 'flag'> & { group?: string | null } | null | undefined,
+  line: Pick<PricedLine, 'amount' | 'flag' | 'included'> & { group?: string | null } | null | undefined,
 ): boolean
 export declare const PROPOSAL_NOT_PRICED_MESSAGE: string
 export declare function unpricedProposalLines<
