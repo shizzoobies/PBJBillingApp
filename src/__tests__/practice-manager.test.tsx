@@ -15,6 +15,12 @@ test('Show me links are limited to shipped tickets with supported destinations',
     expect(showMePath({ status: 'planned', devNotes })).toBeNull()
     expect(showMePath({ status: 'shipped', devNotes: devNotes.replace(path, path + '&next=x') })).toBeNull()
   }
+  for (const path of ['/proposals', '/settings#proposals']) {
+    const devNotes = 'Show me ' + path
+    expect(showMePath({ status: 'shipped', devNotes })).toBe(path)
+    expect(showMePath({ status: 'in_progress', devNotes })).toBeNull()
+    expect(showMePath({ status: 'shipped', devNotes: devNotes + '/other' })).toBeNull()
+  }
   expect(showMePath({ status: 'shipped', devNotes: 'Show me //example.invalid' })).toBeNull()
 })
 
