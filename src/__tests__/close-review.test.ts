@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { endDate, parseReview, reconcile, reviewTopic, sample, type Check } from '../lib/closeReview'
+import { endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check } from '../lib/closeReview'
 import { showMePath } from '../lib/practice'
 
 const month='2026-01'
@@ -27,15 +27,25 @@ test('findings follow the same evidence across reordered files and distinguish c
   expect(await id('2026-01-29')).not.toBe(first)
 })
 
+test('payee grouping requires two consistent prior months and excludes current coding',()=>{
+  const list=questions(load('questions'),month)
+  expect(list.map(g=>g.suggestion)).toEqual(['','Printing',''])
+  expect(list[0].open).toHaveLength(2)
+  const same=sample('questions',month).replace('2025-11-12','2025-12-12')
+  expect(questions(load('questions',same),month)[1].suggestion).toBe('')
+  expect(questions(load('questions',same.replace('2025-12-12','2026-01-12')),month)[1].suggestion).toBe('')
+})
+
 test('invalid dates, duplicate keys, incomplete periods and unbalanced instructions are rejected',()=>{
   const bank=sample('reconcile',month)
   expect(()=>load('reconcile',bank.replace('2026-01-20','2025-12-24'))).toThrow()
   expect(()=>load('reconcile',bank.replace('2026-01-20','2026-02-30'))).toThrow()
   expect(()=>load('reconcile',bank.replace('1083','1082'))).toThrow()
-  expect(()=>load('reconcile','x'.repeat(2_000_001))).toThrow()
+  expect(()=>load('questions',bank)).toThrow()
+  expect(()=>load('questions','x'.repeat(2_000_001))).toThrow()
 })
 test('only shipped review links with a known tool are offered',()=>{
-  for (const key of ["reconcile"]) {
+  for (const key of ["reconcile","questions"]) {
     const path='/practice-manager?view=review&check='+key
     const devNotes='Instructions\nShow me '+path
     expect(showMePath({status:'shipped',devNotes})).toBe(path)

@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { checks, dollars, endDate, parseReview, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { checks, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
 
@@ -9,6 +9,7 @@ type Props = Actions & { rows: Rows }
 
 const formats = {
   reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. Use the same date format for posting and clearing.',
+  questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from up to three preceding months. Include the payee and a positive amount. Separate split purchases before importing.',
 }
 
 function Decision({item,month,action}:Actions & {item:Item}) {
@@ -70,6 +71,58 @@ function Reconciliation({rows,month,action}:Props) {
   </>
 }
 
+function ClientQuestions({rows,month,action}:Props) {
+  const groups = useMemo(()=>questions(rows,month),[rows,month])
+  const [selected,setSelected] = useState<Rows>([])
+  const [draft,setDraft] = useState<string>()
+  const [message,setMessage] = useState('')
+  const include = new Set(selected)
+  const chosen = groups.map(g=>({...g,open:g.open.filter(r=>include.has(r))})).filter(g=>g.open.length)
+  const when = (date:string) => new Date(date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})
+  const period = new Date(month+'-01T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'})
+  const text = ['Could you help us finish the books for '+period+'?',
+    ...chosen.map((g,i)=>{
+      const details = g.open.map(r=>dollars(r.cents)+' on '+when(r.date)).join(', ')
+      return (i+1)+'. '+g.payee+' ('+details+'). What was '+(g.open.length===1?'this purchase':'each purchase')+' for?'
+    }),
+    'Please share any receipts through our usual secure channel. Thank you!'].join('\n\n')
+  const edited = draft!==undefined && draft!==text
+  return <>
+    <p>Check the receipts first. A suggestion needs the same account in at least two prior months. Select only purchases the client needs to explain.</p>
+    <div className="pd-totals" role="status">
+      <div>Open purchases<strong>{groups.reduce((n,g)=>n+g.open.length,0)}</strong></div>
+      <div>Payees<strong>{groups.length}</strong></div>
+      <div>Suggestions<strong>{groups.filter(g=>g.suggestion).length}</strong></div>
+      <div>Questions<strong>{chosen.length}</strong></div>
+    </div>
+    <More items={groups} render={g=><div key={g.key} className="cr-vendor">
+      <h3>{g.payee}</h3>
+      {g.open.map((r,i)=><label className="cr-choice" key={i}><input type="checkbox" checked={include.has(r)}
+        aria-label={'Ask about '+g.payee+' '+r.date+' '+dollars(r.cents)+' '+r.ref}
+        onChange={e=>{
+          if (edited && !window.confirm('Changing purchases will rebuild the list and replace your edits. Continue?')) return
+          setSelected(e.target.checked ? [...selected,r] : selected.filter(k=>k!==r))
+          setDraft(undefined)
+          setMessage('')
+        }}/>Ask client · {r.date} · {dollars(r.cents)} {r.ref}</label>)}
+      <small>{g.why}</small>
+      <details><summary>Check coding and record a decision</summary>
+        <ul>{[...g.open,...g.prior].map((r,i)=><li key={i}>{r.date} · {r.account} · {dollars(r.cents)} · {r.ref}</li>)}</ul>
+        <Decision month={month} item={g} action={action}/>
+      </details>
+    </div>}/>
+    {chosen.length>0 ? <div className="pd-action">
+      <label>Client questions (draft only)<textarea rows={8} value={draft??text} onChange={e=>{setDraft(e.target.value);setMessage('')}}/></label>
+      <small>Check names, dates and amounts before sharing. The draft stays in this tab. Copy it before changing clients or months.</small>
+      <button type="button" className="primary-action" disabled={!(draft??text).trim()} onClick={async()=>{
+        try {await navigator.clipboard.writeText(draft??text);setMessage('Copied. No email sent.')}
+        catch {setMessage('Select and copy the draft manually.')}
+      }}>Copy questions</button>
+      <span role="status">{message}</span>
+    </div> : <small>Select a purchase to prepare your editable question list. Nothing will be sent.</small>}
+  </>
+}
+
 export function CloseReview({check,client,month,action}:Actions & {check:Check;client:string}) {
   const [source,setSource] = useState<{rows:Rows;name:string}>()
   const [error,setError] = useState('')
@@ -85,7 +138,7 @@ export function CloseReview({check,client,month,action}:Actions & {check:Check;c
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to read this file.') }
     finally {setBusy(false)}
   }
-  const Panel = Reconciliation
+  const Panel = check==='reconcile' ? Reconciliation : ClientQuestions
   return <section className="pm-box cr-panel">
     <h2>{checks[check]}</h2>
     <p><strong>{client} · {month}</strong> · Check that your file belongs to this client. Rows stay in this tab. Only saved decisions and draft details enter owner history.</p>

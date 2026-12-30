@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-30. Bookkeeping Review release 1 of 3.** Alex authorized sequential delivery from reviewed 9cc3e972. Check live health and Updates for current verification status. Keep QuickBooks sending and automatic mail off for these tools. See [plan](plans/close-review-dec30.md).
+**2026-12-30. Bookkeeping Review release 2 of 3.** Alex authorized sequential delivery from reviewed 9cc3e972. Check live health and Updates for current verification status. Keep QuickBooks sending and automatic mail off for these tools. See [plan](plans/close-review-dec30.md).
 
 **2026-12-29. Engagement release.** Alex approved the six engagement updates, the template cleanup and the two-document PBJ voice refresh. Base 382ebe34, reviewed work 0d1d1fc9. Check health, authenticated rollout and Updates for the actual status. See docs/plans/engagement-sections-dec29.md. Keep all existing agreements and proposals unchanged. No client sends or QuickBooks writes. Historical Client Recap correction 382ebe34 was released and Alex's reply to Brittany sent.
 
@@ -1944,7 +1944,7 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 
 ## 5. Where things stand (newest first)
 
-**2026-12-30. Bookkeeping review.** Included through this release are Reconciliation featreq-ed144c25. Use the existing owner history. Files stay in memory. Test with fictional samples until Brittany confirms permissions and reporting rules. Show me links appear only for shipped items.
+**2026-12-30. Bookkeeping review.** Included through this release are Reconciliation featreq-ed144c25, Ask My Accountant featreq-d6305f80. Use the existing owner history. Files stay in memory. Test with fictional samples until Brittany confirms permissions and reporting rules. Show me links appear only for shipped items.
 
 **2026-12-29. Engagement release approval.** The six tickets below share a single proposal-to-letter flow. Show me is limited to Proposals and Settings > Proposals in addition to the existing Practice Manager destinations. Capture a private library backup and verify the new draft templates, accepted proposal pricing, follow-up links and PBJ-only knowledge refresh separately from the code deployment. Only change template bodies and the triggers needed for the selected services. No retroactive edits.
 

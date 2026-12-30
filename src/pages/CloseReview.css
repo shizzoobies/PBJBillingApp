@@ -5,6 +5,9 @@
 .cr-panel .pd-totals { padding:1rem; border-radius:.85rem; background:#faf4f7; font-variant-numeric:tabular-nums; }
 .cr-panel .pd-totals strong { font-size:clamp(1rem,1.65vw,1.4rem); }
 .cr-panel .pd-record summary b { display:inline-block; font-size:.8rem; color:var(--plum); background:#f6e7ed; border-radius:1rem; padding:.2rem .65rem; margin:.2rem .4rem; }
+.cr-panel .cr-vendor { display:grid; gap:.35rem; padding-top:.5rem; border-top:1px solid var(--line); }
+.cr-panel .cr-choice { display:flex; align-items:center; gap:.6rem; min-height:44px; cursor:pointer; font-size:1rem; }
+.cr-panel .cr-choice input[type=checkbox] { width:1.2rem; min-height:1.2rem; height:1.2rem; flex:none; accent-color:var(--berry); }
 .cr-panel .pd-action, .cr-panel ul { margin-block:.6rem; }
 .cr-panel input[type=file] { font:inherit; width:min(100%,22rem); }
 .cr-panel input::file-selector-button { font:inherit; padding:.65rem; background:var(--surface); color:var(--plum); border-radius:.65rem; border:1px solid #938396; min-height:44px; cursor:pointer; }
