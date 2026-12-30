@@ -37,7 +37,8 @@ function RecordAction({ data, subject, topic, refresh, bill, flag }: {
   const actions = bill ? ['Note','Follow-up','Promise',bill.held ? 'Clear hold' : 'Hold',
     ...(bill.next ? ['Complete follow-up'] : []), ...(bill.promise ? ['Clear promise'] : [])] :
     ['Reviewed','Ask staff','Needs adjustment','Dismissed','Reopened']
-  const [status,setStatus] = useState(actions[0])
+  const recurring = flag?.title === 'Recurring journal'
+  const [status,setStatus] = useState(recurring && !head ? 'Needs adjustment' : actions[0])
   const [draft,setDraft] = useState('')
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -77,7 +78,7 @@ function RecordAction({ data, subject, topic, refresh, bill, flag }: {
         {(journal || promise) && <label>{journal ? 'Each side ($)' : 'Promised ($)'}<input name="amount" type="number" required min=".01" step=".01"
           max={bill ? bill.balance/100 : 999999999.99} defaultValue={bill ? bill.balance/100 : entry && entry.amount/100}/></label>}
       </div>
-      {journal && <small>{entry && 'Suggested reclassification from prior coding. Verify both accounts. '}The same amount goes on both sides. No entry will post.</small>}
+      {journal && <small>{entry && (recurring ? 'Based on the prior entry. Verify both accounts and amount. ' : 'Suggested reclassification from prior coding. Verify both accounts. ')}The same amount goes on both sides. No entry will post.</small>}
       {status === 'Hold' && <small>This stops drafts here only. Existing invoice settings do not change.</small>}
       <label>{status === 'Ask staff' ? 'Question for staff (draft only)' : journal ? 'Reason and supporting reference' : 'Owner note'}
         <textarea name="note" value={draft} onChange={e=>setDraft(e.target.value)} rows={2}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { checks, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
+import { checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
 
@@ -10,6 +10,7 @@ type Props = Actions & { rows: Rows }
 const formats = {
   reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. Use the same date format for posting and clearing.',
   questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from up to three preceding months. Include the payee and a positive amount. Separate split purchases before importing.',
+  close:'Include both months. Use expense for positive purchases with a payee and balance for one signed closing balance per account per month. For adjustments add the Credit column, put the debit in Account and use journal or recurring with a positive amount. Repeat the same reference across months. Only recurring entries from the prior month can suggest a draft.',
 }
 
 function Decision({item,month,action}:Actions & {item:Item}) {
@@ -123,6 +124,42 @@ function ClientQuestions({rows,month,action}:Props) {
   </>
 }
 
+function MonthlyClose({rows,month,action}:Props) {
+  const [minimum,setMinimum] = useState('100')
+  const [percent,setPercent] = useState('20')
+  const valid = /^\d{1,9}(\.\d{1,2})?$/.test(minimum) && /^\d{1,4}$/.test(percent)
+  const {items,comparisons,prior,current} = closeMonth(rows,month,Math.round(Number(minimum)*100),Number(percent))
+  const previous = months(month)[1]
+  const value = (n:number|null)=>n===null ? 'No data' : dollars(n)
+  return <>
+    <div className="pd-fields">
+      <label>Minimum change ($)<input type="number" min="0" step="0.01" value={minimum} onChange={e=>setMinimum(e.target.value)}/></label>
+      <label>Minimum change (%)<input type="number" min="0" max="9999" value={percent} onChange={e=>setPercent(e.target.value)}/></label>
+    </div>
+    <small>Both limits apply to account movements. Missing expenses and recurring entries are checked separately.</small>
+    {!valid ? <p role="alert">Enter a positive amount or zero and a whole percentage from 0 to 9999.</p> : <>
+      <div className="pd-totals" role="status">
+        <div>{previous} expenses<strong>{value(prior)}</strong></div>
+        <div>{month} expenses<strong>{value(current)}</strong></div>
+        <div>Items to check<strong>{items.length}</strong></div>
+        <div>Draft suggestions<strong>{items.filter(r=>r.entry).length}</strong></div>
+      </div>
+      <details><summary>Compare accounts ({comparisons.length})</summary>
+        <ul>{comparisons.map(r=><li key={r.kind+r.account}><strong>{r.account}</strong> ({r.kind}) · {previous} {value(r.a)} · {month} {value(r.b)} · Change {value(r.delta)}</li>)}</ul>
+      </details>
+      <small>Check that each export is complete. Missing rows do not establish a zero balance or justify an entry.</small>
+      {!items.length && <p>No changes met these checks. Verify accounts with missing data.</p>}
+      <More items={items} render={item=><details className="pd-record" key={item.key}>
+        <summary>{item.title} · {item.entry ? item.rows[0].ref : item.title==='Possible missing expense' ? item.rows[0].payee : item.rows[0].account}
+          {item.entry && <b>Review draft</b>}</summary>
+        <p>{item.why}</p>
+        <ul>{item.rows.map((r,i)=><li key={i}>{r.date} · {r.payee || r.account} · {dollars(r.cents)} {r.ref}</li>)}</ul>
+        <Decision month={month} item={item} action={action}/>
+      </details>}/>
+    </>}
+  </>
+}
+
 export function CloseReview({check,client,month,action}:Actions & {check:Check;client:string}) {
   const [source,setSource] = useState<{rows:Rows;name:string}>()
   const [error,setError] = useState('')
@@ -138,7 +175,7 @@ export function CloseReview({check,client,month,action}:Actions & {check:Check;c
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to read this file.') }
     finally {setBusy(false)}
   }
-  const Panel = check==='reconcile' ? Reconciliation : ClientQuestions
+  const Panel = check==='reconcile' ? Reconciliation : check==='questions' ? ClientQuestions : MonthlyClose
   return <section className="pm-box cr-panel">
     <h2>{checks[check]}</h2>
     <p><strong>{client} · {month}</strong> · Check that your file belongs to this client. Rows stay in this tab. Only saved decisions and draft details enter owner history.</p>

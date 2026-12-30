@@ -3,6 +3,7 @@ import { csvRecords, months, type Finding } from './ledgerReview'
 export const checks = {
   reconcile: 'Reconciliation',
   questions: 'Ask My Accountant',
+  close: 'Monthly close',
 }
 export type Check = keyof typeof checks
 type Row = Finding['rows'][number] & { extra: string }
@@ -27,7 +28,7 @@ export function sample(check: Check, month: string) {
     now+'-07,Valley Print,Checking,-310,1094,',
     now+'-10,Online sales,Checking,1250,D94,',
     now+'-08,Telephone,Company card,-49.50,C15,'].join('\n')
-  return [header+'Kind',
+  if (check === 'questions') return [header+'Kind',
     older+'-12,Valley Print,Printing,75,A1,expense',
     last+'-10,Valley Print,Printing,95,A2,expense',
     last+'-07,Orchard Supply,Supplies,49,B1,expense',
@@ -36,12 +37,22 @@ export function sample(check: Check, month: string) {
     now+'-04,Valley Print,Ask My Accountant,120,T2,question',
     now+'-08,Orchard Supply,Ask My Accountant,18.90,T3,question',
     now+'-11,River Mill,Ask My Accountant,68,T4,question'].join('\n')
+  return [header+'Kind,Credit',
+    older+'-03,Cedar Properties,Rent,1450,R03,expense,',
+    last+'-03,Cedar Properties,Rent,1450,R04,expense,',
+    last+'-06,Valley Print,Printing,225,P04,expense,',
+    now+'-06,Valley Print,Printing,765,P05,expense,',
+    last+'-07,West Electric,Utilities,220,E04,expense,',
+    now+'-07,West Electric,Utilities,234,E05,expense,',
+    endDate(last)+',,Checking,4800,B04,balance,',
+    endDate(now)+',,Checking,3000,B05,balance,',
+    endDate(last)+',,Insurance expense,175,Policy A,recurring,Prepaid insurance'].join('\n')
 }
 
 export function parseReview(text: string, check: Check, month: string): Row[] {
   const [head,...body] = csvRecords(text.replace(/^\uFEFF/,''),7)
   const base = header + (check === 'reconcile' ? 'Cleared' : 'Kind')
-  if (!head || ![base].some(h =>
+  if (!head || ![base,...(check==='close' ? [base+',Credit'] : [])].some(h =>
     h.split(',').length===head.length && lower(head.join(','))===lower(h))) {
     throw Error('Use the columns in the sample for '+checks[check]+', in order.')
   }
@@ -62,16 +73,23 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
       if (!cents || !ref || (extra && (!validDate(extra) || extra<date))) fail('Use a reference, nonzero amount and valid clearing date on or after posting, or leave Cleared blank.')
     } else {
       if (!periods.includes(period)) fail('Use the review month and up to three preceding months.')
-      if (!['expense','question'].includes(kind) || !payee || cents<=0) fail('Use expense or question, a payee and a positive amount.')
+      if (!(check==='questions' ? ['expense','question'] : ['expense','balance','recurring','journal']).includes(kind)) fail('Check Kind against the sample.')
       if (kind==='question' && period!==month) fail('Use the selected month for open questions.')
+      if (kind!=='balance' && cents<=0) fail('Use a positive amount for expenses, questions and entries.')
+      if (['journal','recurring'].includes(kind)) {
+        if (!ref || !extra || extra.length>100 || lower(extra)===lower(account)) fail('Use a stable reference and distinct debit and credit accounts.')
+      } else if (extra || (kind!=='balance' && !payee)) fail('Give each expense or question a payee. Only journal rows use Credit.')
     }
-    const key = JSON.stringify(kind==='bank' ? ['bank',lower(account),lower(ref)] : [date,lower(payee),lower(account),cents,lower(ref),kind])
-    if (seen.has(key)) fail('Duplicate record. Use unique references.')
+    const key = JSON.stringify(kind==='balance' ? ['balance',period,lower(account)] :
+      ['journal','recurring'].includes(kind) ? ['entry',period,lower(ref)] :
+      kind==='bank' ? ['bank',lower(account),lower(ref)] : [date,lower(payee),lower(account),cents,lower(ref),kind])
+    if (seen.has(key)) fail('Duplicate record. Use unique references and one closing balance per account per month.')
     seen.add(key)
     return {date,payee,account,cents,ref,kind,extra}
   })
   if (!rows.length) throw Error('The file has no transactions.')
   if (check==='questions' && !rows.some(r=>r.kind==='question')) throw Error('Include at least one open question for '+month+'.')
+  if (check==='close' && !periods.slice(0,2).every(p=>rows.some(r=>r.date.startsWith(p)))) throw Error('Include both '+periods[1]+' and '+month+' for comparison.')
   return rows
 }
 
@@ -121,4 +139,47 @@ export function questions(rows:Row[],month:string) {
     const item = finding('Ask My Accountant',[...open,...prior],why,'What was each purchase for, and is there a receipt?')
     return {...item,open,prior,payee:open[0].payee,suggestion:suggest ? prior[0].account : ''}
   })
+}
+
+export function closeMonth(rows:Row[],month:string,minimum:number,percent:number) {
+  const [,last,older] = months(month)
+  const current = rows.filter(r=>r.date.startsWith(month))
+  const prior = rows.filter(r=>r.date.startsWith(last))
+  const items:Item[] = []
+  const expenses = (set:Row[])=>set.filter(r=>r.kind==='expense')
+  const comparisons = []
+  for (const kind of ['expense','balance']) {
+    const groups = by([...prior,...current].filter(r=>r.kind===kind),r=>lower(r.account))
+    for (const records of groups.values()) {
+      const then = records.filter(r=>r.date.startsWith(last))
+      const now = records.filter(r=>r.date.startsWith(month))
+      const a = then.length ? sum(then) : null
+      const b = now.length ? sum(now) : null
+      const delta = a===null || b===null ? null : b-a
+      const account = records[0].account
+      comparisons.push({account,kind,a,b,delta})
+      if (delta!==null && delta!==0 && Math.abs(delta)>=minimum && Math.abs(delta)*100>=Math.abs(a!)*percent) {
+        items.push(finding(kind==='balance'?'Balance movement':'Expense change',records,
+          account+' moved from '+dollars(a!)+' to '+dollars(b!)+'. Change of '+dollars(delta)+'.',
+          'Does this change agree with the source documents and service dates?'))
+      }
+    }
+  }
+  const currentVendors = new Set(expenses(current).map(r=>lower(r.payee)))
+  const earlier = by(expenses(rows).filter(r=>r.date.startsWith(older)),r=>lower(r.payee))
+  for (const [vendor,entries] of by(expenses(prior),r=>lower(r.payee))) {
+    if (!currentVendors.size || currentVendors.has(vendor)) continue
+    const repeated = earlier.get(vendor)
+    items.push(finding('Possible missing expense',[...entries,...(repeated??[])],
+      (repeated ? 'Present in both preceding months.' : 'Present last month. Recurrence is unconfirmed.')+
+      ' No expense for this payee appears this month. Check export coverage.',
+      'Was this expense due this month? Verify the invoice before making an adjustment.'))
+  }
+  const posted = new Set(current.filter(r=>['journal','recurring'].includes(r.kind)).map(r=>lower(r.ref)))
+  for (const r of prior.filter(r=>r.kind==='recurring')) {
+    if (posted.has(lower(r.ref))) continue
+    items.push(finding('Recurring journal',[r],'No matching reference this month. Confirm the schedule and amount before saving.',
+      'Does '+r.ref+' still apply this month?',{debit:r.account,credit:r.extra,amount:r.cents}))
+  }
+  return {items,comparisons,prior:expenses(prior).length ? sum(expenses(prior)) : null,current:expenses(current).length ? sum(expenses(current)) : null}
 }

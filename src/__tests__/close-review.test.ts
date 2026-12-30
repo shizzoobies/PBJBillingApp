@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check } from '../lib/closeReview'
+import { closeMonth, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check } from '../lib/closeReview'
 import { showMePath } from '../lib/practice'
 
 const month='2026-01'
@@ -36,6 +36,19 @@ test('payee grouping requires two consistent prior months and excludes current c
   expect(questions(load('questions',same.replace('2025-12-12','2026-01-12')),month)[1].suggestion).toBe('')
 })
 
+test('expense and balance thresholds are independent of recurring journal and missing expense checks',()=>{
+  const rows=load('close')
+  const review=closeMonth(rows,month,10000,20)
+  expect(review.items.map(i=>i.title)).toEqual(['Expense change','Balance movement','Possible missing expense','Recurring journal'])
+  expect(review.items.at(-1)?.entry).toEqual({debit:'Insurance expense',credit:'Prepaid insurance',amount:17500})
+  expect(review.items[2].entry).toBeUndefined()
+  expect(review.comparisons.find(c=>c.account==='Rent')?.b).toBeNull()
+  expect(closeMonth(rows,month,200000,20).items).toHaveLength(2)
+  expect(closeMonth(rows,month,180000,37).items).toHaveLength(3)
+  const posted=load('close',sample('close',month)+'\n2026-01-31,,Insurance expense,175,Policy A,journal,Prepaid insurance')
+  expect(closeMonth(posted,month,10000,20).items.some(i=>i.entry)).toBe(false)
+})
+
 test('invalid dates, duplicate keys, incomplete periods and unbalanced instructions are rejected',()=>{
   const bank=sample('reconcile',month)
   expect(()=>load('reconcile',bank.replace('2026-01-20','2025-12-24'))).toThrow()
@@ -43,9 +56,15 @@ test('invalid dates, duplicate keys, incomplete periods and unbalanced instructi
   expect(()=>load('reconcile',bank.replace('1083','1082'))).toThrow()
   expect(()=>load('questions',bank)).toThrow()
   expect(()=>load('questions','x'.repeat(2_000_001))).toThrow()
+  const close=sample('close',month)
+  expect(()=>load('close',close.replace('Prepaid insurance','Insurance expense'))).toThrow()
+  expect(()=>load('close',close.replace('Prepaid insurance',''))).toThrow()
+  expect(()=>load('close',close.split('\n').filter(l=>!l.startsWith(month)).join('\n'))).toThrow()
+  expect(()=>load('close',close+'\n2026-01-31,,Checking,50,B06,balance,')).toThrow()
+  expect(()=>load('close',close.replace('225','225.001'))).toThrow()
 })
 test('only shipped review links with a known tool are offered',()=>{
-  for (const key of ["reconcile","questions"]) {
+  for (const key of ['reconcile','questions','close']) {
     const path='/practice-manager?view=review&check='+key
     const devNotes='Instructions\nShow me '+path
     expect(showMePath({status:'shipped',devNotes})).toBe(path)
