@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { RefreshCw, Sparkles } from 'lucide-react'
 import { fetchPracticeDesk, savePracticeDecision } from '../lib/api'
 import type { Bill, Desk, DeskView, HistoryItem, Receivables, Review } from '../lib/desk'
 import { analyzeLedger, sampleLedger, type Finding } from '../lib/ledgerReview'
+import { checks, type Check } from '../lib/closeReview'
+import { CloseReview } from './CloseReview'
 import './PracticeDesk.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -141,6 +143,9 @@ function ExportReview({ data, client, refresh }: { data: Review; client: string;
 }
 
 function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh; changeMonth: (s: string)=>void }) {
+  const [search] = useSearchParams()
+  const options = Object.keys(checks) as Check[]
+  const check = options.find(k=>k===search.get('check'))
   const [staff,setStaff] = useState('')
   const [selected,setSelected] = useState('')
   const matches = (w: {staff: string}) => !staff || w.staff === staff
@@ -172,6 +177,15 @@ function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh
       <small>Staff filters the work shown. Decisions cover the client month. Changing the client or month clears the export.</small>
     </section>
     {!client ? <p role="status">No work found. Choose another month or all staff.</p> : <>
+      <nav className="cr-switch" aria-label="Bookkeeping tools">
+        <Link to="?view=review" aria-current={!check ? 'page' : undefined}>Work &amp; ledger</Link>
+        {options.map(k=><Link key={k} to={'?view=review&check='+k} aria-current={check===k ? 'page' : undefined}>{checks[k]}</Link>)}
+      </nav>
+      {options.map(k=><div key={k} hidden={check!==k}>
+        <CloseReview key={client.id} check={k} month={data.month} client={client.name}
+          action={flag=><RecordAction key={flag.topic} data={data} subject={client.id} topic={flag.topic} flag={flag} refresh={refresh}/>}/>
+      </div>)}
+      <div hidden={!!check}><div className="pd">
       <section className="pm-lead">
         <h2>{client.name}</h2>
         <p>{work.length-open.length} of {work.length} steps done · {open.filter(w=>w.waiting).length} waiting · {(time.reduce((n,w)=>n+w.minutes,0)/60).toFixed(2)} hours recorded</p>
@@ -194,6 +208,7 @@ function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh
         </section>
       </div>
       <ExportReview key={'ledger-'+client.id} data={data} client={client.id} refresh={refresh}/>
+      </div></div>
     </>}
   </>
 }

@@ -4,7 +4,7 @@ export type Finding = {
   entry?: { debit: string; credit: string; amount: number }
 }
 
-function parse(text: string) {
+export function csvRecords(text: string, width: number) {
   if (text.length > 2_000_000) throw Error('Use a CSV under 2 MB.')
   const records: string[][] = []
   let row: string[] = [], field = '', quoted = false, closed = false
@@ -16,7 +16,7 @@ function parse(text: string) {
       else { quoted = false; closed = true }
     } else if (c === ',' || c === '\r' || c === '\n') {
       row.push(field.trim())
-      if (row.length > 6 || field.length > 240) throw Error('Check column count and keep fields under 240 characters.')
+      if (row.length > width || field.length > 240) throw Error('Check column count and keep fields under 240 characters.')
       field = ''
       closed = false
       if (c !== ',') {
@@ -29,7 +29,11 @@ function parse(text: string) {
     else field += c
   }
   if (quoted) throw Error('Unclosed quotes in CSV.')
-  const [header, ...body] = records
+  return records
+}
+
+function parse(text: string) {
+  const [header, ...body] = csvRecords(text, 6)
   if (header?.join(',').toLowerCase() !== 'date,payee,account,amount,reference,kind') throw Error('Use the six columns in the sample CSV, in the same order.')
   const balances = new Set<string>()
   return body.map((cols, i) => {
@@ -47,7 +51,7 @@ function parse(text: string) {
   })
 }
 
-function months(month: string) {
+export function months(month: string) {
   return [0,1,2,3].map(n => {
     const d = new Date(month + '-01T12:00:00Z')
     d.setUTCMonth(d.getUTCMonth() - n)

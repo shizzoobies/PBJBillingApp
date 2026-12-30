@@ -1,0 +1,11 @@
+.pd .cr-switch { display:flex; gap:.35rem; flex-wrap:wrap; background:none; box-shadow:none; border:0; padding:0; width:100%; }
+.pd .cr-switch a { flex:1 1 9rem; text-align:center; background:var(--surface); border:1px solid var(--line); }
+.pd .cr-switch a[aria-current=page] { background:var(--plum); border-color:var(--plum); }
+.cr-panel { overflow-wrap:anywhere; }
+.cr-panel .pd-totals { padding:1rem; border-radius:.85rem; background:#faf4f7; font-variant-numeric:tabular-nums; }
+.cr-panel .pd-totals strong { font-size:clamp(1rem,1.65vw,1.4rem); }
+.cr-panel .pd-record summary b { display:inline-block; font-size:.8rem; color:var(--plum); background:#f6e7ed; border-radius:1rem; padding:.2rem .65rem; margin:.2rem .4rem; }
+.cr-panel .pd-action, .cr-panel ul { margin-block:.6rem; }
+.cr-panel input[type=file] { font:inherit; width:min(100%,22rem); }
+.cr-panel input::file-selector-button { font:inherit; padding:.65rem; background:var(--surface); color:var(--plum); border-radius:.65rem; border:1px solid #938396; min-height:44px; cursor:pointer; }
+.cr-panel :is(button,a,summary):focus-visible, .cr-switch a:focus-visible { outline:3px solid var(--berry); outline-offset:2px; }
