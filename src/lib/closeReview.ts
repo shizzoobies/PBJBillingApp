@@ -8,6 +8,9 @@ export const checks = {
 export type Check = keyof typeof checks
 type Row = Finding['rows'][number] & { extra: string; bankType?: string }
 const bankTypes = ['check','bill payment','deposit','expense','transfer','other']
+export function yearMonths(month:string) {
+  return Array.from({length:Number(month.slice(5))},(_,i)=>month.slice(0,5)+String(i+1).padStart(2,'0'))
+}
 export type ReviewRules = { exceptions:Set<string> }
 export function emptyRules():ReviewRules { return {exceptions:new Set()} }
 export const checkKey = (account:string,payee:string)=>JSON.stringify([lower(account),lower(payee)])
@@ -70,6 +73,7 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
     throw Error('Use the columns in the sample for '+checks[check]+', in order.')
   }
   const periods = months(month)
+  const allowed = new Set(check==='questions' ? [...periods,...yearMonths(month)] : periods)
   const seen = new Set<string>()
   const rows = body.map((cells,i)=>{
     const [date,payee,account,amount,ref,type,credit=''] = cells
@@ -86,7 +90,7 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
       if (credit && !bankTypes.includes(lower(credit))) fail('Use check, bill payment, deposit, expense, transfer or other for Type.')
       if (!cents || !ref || (extra && (!validDate(extra) || extra<date))) fail('Use a reference, nonzero amount and valid clearing date on or after posting, or leave Cleared blank.')
     } else {
-      if (!periods.includes(period)) fail('Use the review month and up to three preceding months.')
+      if (!allowed.has(period)) fail('Use January through the review month or the three preceding months.')
       if (!(check==='questions' ? ['expense','question'] : ['expense','balance','recurring','journal']).includes(kind)) fail('Check Kind against the sample.')
       if (kind==='question' && period!==month) fail('Use the selected month for open questions.')
       if (kind!=='balance' && cents<=0) fail('Use a positive amount for expenses, questions and entries.')

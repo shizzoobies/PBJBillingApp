@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { matchMessages, readMessages, sampleMessages, messageHeader, type Message } from '../lib/reviewMessages'
 import { checkKey, emptyRules, example, type ReviewRules, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
@@ -10,7 +11,7 @@ type Props = Actions & Settings & { rows: Rows; demo:boolean }
 
 const formats = {
   reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. The optional Type column accepts check, bill payment, deposit, transfer, expense or other. Without a type the age limit applies.',
-  questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from up to three preceding months. Include the payee and a positive amount. Separate split purchases before importing.',
+  questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from January through the prior month or up to three months across year-end. Include the payee and a positive amount. Separate split purchases before importing.',
   close:'Include both months. Use expense for positive purchases with a payee and balance for one signed closing balance per account per month. For adjustments add the Credit column, put the debit in Account and use journal or recurring with a positive amount. Repeat the same reference across months. Only recurring entries from the prior month can suggest a draft.',
 }
 
@@ -91,7 +92,32 @@ function Reconciliation({rows,month,action,rules,change}:Props) {
   </>
 }
 
-function ClientQuestions({rows,month,action}:Props) {
+function ClientQuestions({rows,month,action,demo}:Props) {
+  const [messages,setMessages] = useState<Message[]>(()=>demo?readMessages(sampleMessages(month),month):[])
+  const [loading,setLoading] = useState(false)
+  const [error,setError] = useState('')
+  const [resolved,setResolved] = useState(new Map<Rows[number],string>())
+  const [reopened,setReopened] = useState(0)
+  const {hits,unmatched} = useMemo(()=>matchMessages(rows,messages),[rows,messages])
+  async function importNotes(file:File) {
+    setLoading(true)
+    setError('')
+    try {
+      if(file.size>2_000_000) throw Error('Use a CSV under 2 MB.')
+      const notes = readMessages(await file.text(),month)
+      const matched = matchMessages(rows,notes)
+      const affected = [...resolved.keys()].filter(row=>matched.hits.has(row))
+      if(affected.length) {
+        if (!window.confirm('New notes match '+affected.length+' internal drafts. Clear those drafts and reopen the purchases for review?')) return
+        const next = new Map(resolved)
+        for(const row of affected) next.delete(row)
+        setResolved(next)
+      }
+      setReopened(affected.length)
+      setMessages(notes)
+    } catch (err) {setError(err instanceof Error ? err.message : 'Cannot read notes.')}
+    finally {setLoading(false)}
+  }
   const groups = useMemo(()=>questions(rows,month),[rows,month])
   const [selected,setSelected] = useState<Rows>([])
   const [draft,setDraft] = useState<string>()
@@ -108,25 +134,80 @@ function ClientQuestions({rows,month,action}:Props) {
     'Please share any receipts through our usual secure channel. Thank you!'].join('\n\n')
   const edited = draft!==undefined && draft!==text
   return <>
-    <p>Check the receipts first. A suggestion needs the same account in at least two prior months. Select only purchases the client needs to explain.</p>
+    <p>Check receipts and correspondence before asking the client. Historical suggestions require consistent coding across two or more prior months.</p>
+    {demo ? <small>Fictional messages are already loaded. No mailbox is connected.</small> :
+      <details><summary>Check correspondence notes</summary>
+        <p>Use a separate CSV of approved summaries for this client only. No mailbox access. Use the purchase date, exact payee and amount. Include the purchase reference if known. Source identifies the message. Account is optional.</p>
+        <p>{messageHeader}</p>
+        {messages.length ? <button className="ghost-action" onClick={()=>{
+          if(resolved.size && !window.confirm('Clear notes and all internal coding drafts?')) return
+          setMessages([])
+          setReopened(0)
+          setResolved(new Map())
+        }}>Clear notes</button> :
+          <input aria-label="Choose correspondence CSV" type="file" accept=".csv,text/csv" disabled={loading} onChange={e=>{
+            const file=e.target.files?.[0]
+            e.target.value=''
+            if(file) void importNotes(file)
+          }}/>}
+        {loading && <p role="status">Checking messages...</p>}
+        {error && <p role="alert">{error}</p>}
+      </details>}
+    {!!messages.length && <small role="status">{hits.size} purchases with messages. {unmatched} notes without a unique match. {reopened>0 && 'Purchases reopened at import: '+reopened+'.'} Verify each source. Notes and proposed changes stay in this tab.</small>}
     <div className="pd-totals" role="status">
-      <div>Open purchases<strong>{groups.reduce((n,g)=>n+g.open.length,0)}</strong></div>
+      <div>To review<strong>{groups.reduce((n,g)=>n+g.open.length,0)-resolved.size-selected.length}</strong></div>
       <div>Payees<strong>{groups.length}</strong></div>
-      <div>Suggestions<strong>{groups.filter(g=>g.suggestion).length}</strong></div>
-      <div>Questions<strong>{chosen.length}</strong></div>
+      <div>Internal drafts<strong>{resolved.size}</strong></div>
+      <div>Client questions<strong>{chosen.length}</strong></div>
     </div>
     <More items={groups} render={g=><div key={g.key} className="cr-vendor">
       <h3>{g.payee}</h3>
-      {g.open.map((r,i)=><label className="cr-choice" key={i}><input type="checkbox" checked={include.has(r)}
-        aria-label={'Ask about '+g.payee+' '+r.date+' '+dollars(r.cents)+' '+r.ref}
+      <small>{g.why}</small>
+      {g.open.map((r,i)=>{
+        const notes = hits.get(r)??[]
+        const conflict = notes.length>1 || !!(notes[0]?.account && g.suggestion && notes[0].account.toLowerCase()!==g.suggestion.toLowerCase())
+        const candidate = conflict ? '' : notes[0]?.account || g.suggestion
+        const id = g.payee+' '+r.date+' '+dollars(r.cents)+' '+r.ref
+        return <div className="cr-purchase" key={i}>
+        <strong>{r.date} · {dollars(r.cents)} {r.ref}</strong>
+        {notes.map((n,j)=><p key={j}><strong>{n.source}</strong> · {n.note}{n.account && ' · '+n.account}</p>)}
+        {!!messages.length && !notes.length && <small>No matching message.</small>}
+        {conflict && <small className="pm-warn">Multiple messages or conflicting coding. Verify the source and choose the account yourself.</small>}
+        {resolved.has(r) ? <div className="pm-header"><strong>Internal draft · {r.account} to {resolved.get(r)}</strong>
+          <button className="ghost-action" disabled={loading} onClick={()=>{
+            const next=new Map(resolved)
+            next.delete(r)
+            setResolved(next)
+          }}>Reopen</button></div> : <>
+        {!include.has(r) && <details>
+          <summary>Prepare an internal coding change</summary>
+          <form className="pd-fields" key={JSON.stringify(notes)} onSubmit={e=>{
+            e.preventDefault()
+            const field = e.currentTarget.elements.namedItem('account') as HTMLInputElement
+            const account = field.value.trim()
+            if(!account || account.toLowerCase()===r.account.toLowerCase() || /ask my accountant|uncategorized|suspense/i.test(account)){
+              field.setCustomValidity('Enter a different, specific account.')
+              field.reportValidity()
+              return
+            }
+            setResolved(new Map(resolved).set(r,account))
+          }}>
+            <label>Proposed account<input name="account" required defaultValue={candidate} maxLength={100} onInput={e=>e.currentTarget.setCustomValidity('')}/></label>
+            <button className="ghost-action" disabled={loading}>Keep as internal draft</button>
+          </form>
+          <small>Verify the original first. This draft disappears when you clear the file, change clients or months, or leave review. Nothing posts.</small>
+        </details>}
+        <label className="cr-choice"><input type="checkbox" checked={include.has(r)}
+        aria-label={'Ask about '+id}
         onChange={e=>{
           if (edited && !window.confirm('Changing purchases will rebuild the list and replace your edits. Continue?')) return
           setSelected(e.target.checked ? [...selected,r] : selected.filter(k=>k!==r))
           setDraft(undefined)
           setMessage('')
-        }}/>Ask client · {r.date} · {dollars(r.cents)} {r.ref}</label>)}
-      <small>{g.why}</small>
-      <details><summary>Check coding and record a decision</summary>
+        }}/>Include in client questions</label></>}
+        </div>
+      })}
+      <details><summary>Check coding history{!demo && ' and record a decision'}</summary>
         <ul>{[...g.open,...g.prior].map((r,i)=><li key={i}>{r.date} · {r.account} · {dollars(r.cents)} · {r.ref}</li>)}</ul>
         <Decision month={month} item={g} action={action}/>
       </details>

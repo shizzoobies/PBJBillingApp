@@ -13,7 +13,7 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
-**2026-12-31. Bookkeeping Review release 2 of 5.** Alex approved separate releases from 912b6ec8 and a final voice document refresh. See section 5, the [plan](plans/review-dec31.md) and Updates for live verification. No QuickBooks sending, automatic mail, mailbox access or hosted AI processing of files.
+**2026-12-31. Bookkeeping Review release 3 of 5.** Alex approved separate releases from 912b6ec8 and a final voice document refresh. See section 5, the [plan](plans/review-dec31.md) and Updates for live verification. No QuickBooks sending, automatic mail, mailbox access or hosted AI processing of files.
 
 **2026-12-30. Bookkeeping Review release 3 of 3.** Alex authorized sequential delivery from reviewed 9cc3e972. Check live health and Updates for current verification status. Keep QuickBooks sending and automatic mail off for these tools. See [plan](plans/close-review-dec30.md).
 
@@ -1950,6 +1950,7 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 
 - featreq-034ae29e. Review uncleared transactions by type at each statement.
 - featreq-c3de01f4. Flag client check exceptions without changing the totals.
+- featreq-dc45bb16. Check purchase correspondence before asking a client.
 
 Use separate releases and check health, rollout, assets and live fictional examples before marking each Shipped. No schema changes. Brittany is checking legal requirements. Keep real account imports and mailbox access separate.
 

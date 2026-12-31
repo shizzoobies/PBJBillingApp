@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { checkKey, parseReview, reconcile } from '../lib/closeReview'
+import { checkKey, parseReview, reconcile, sample } from '../lib/closeReview'
+import { matchMessages, readMessages, sampleMessages } from '../lib/reviewMessages'
 
 const month='2026-12'
 test('statement exceptions preserve totals, age and carryover are distinct rules',()=>{
@@ -19,4 +20,16 @@ test('statement exceptions preserve totals, age and carryover are distinct rules
   expect(result.outflows).toBe(33700)
   expect(()=>parseReview(csv.replace('transfer','wire'),'reconcile',month)).toThrow()
   expect(parseReview('Date,Payee,Account,Amount,Reference,Cleared\n2026-12-01,A,Bank,-4,6,','reconcile',month)).toHaveLength(1)
+})
+test('messages require a unique purchase, respecting dates, reference and duplicate amounts',()=>{
+  const csv=sample('questions',month)
+  const purchases=parseReview(csv+'\n2026-12-01,Orchard Supply,Ask My Accountant,246.10,T5,question','questions',month)
+  const messages=readMessages(sampleMessages(month),month)
+  const result=matchMessages(purchases,messages)
+  expect(result.hits.size).toBe(3)
+  expect(result.hits.get(purchases.find(p=>p.ref==='T4')!)).toHaveLength(2)
+  expect(matchMessages(purchases,['','T7'].map(ref=>({...messages[0],ref}))).unmatched).toBe(2)
+  expect(matchMessages(purchases,[{...messages[0],cents:1}]).hits.size).toBe(0)
+  expect(()=>readMessages(sampleMessages('2026-11'),month)).toThrow()
+  expect(()=>readMessages(sampleMessages(month).replace('246.10','-0.10'),month)).toThrow()
 })
