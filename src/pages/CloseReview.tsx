@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { example, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
+import { checkKey, emptyRules, example, type ReviewRules, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
 
 type Rows = ReturnType<typeof parseReview>
 type Actions = { month:string; action:(flag:Finding)=>ReactNode }
-type Props = Actions & { rows: Rows; demo:boolean }
+type Settings = {rules:ReviewRules; change:(r:ReviewRules)=>void}
+type Props = Actions & Settings & { rows: Rows; demo:boolean }
 
 const formats = {
   reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. The optional Type column accepts check, bill payment, deposit, transfer, expense or other. Without a type the age limit applies.',
@@ -33,16 +34,17 @@ function More<T extends Item>({items,render}:{items:T[];render:(item:T)=>ReactNo
   </>
 }
 
-function Reconciliation({rows,month,action}:Props) {
+function Reconciliation({rows,month,action,rules,change}:Props) {
   const accounts = new Map(rows.map(r=>[r.account.toLowerCase(),r.account]))
   const [account,setAccount] = useState(rows[0].account.toLowerCase())
   const [day,setDay] = useState(endDate(month))
   const [prior,setPrior] = useState(endDate(months(month)[1]))
   const [days,setDays] = useState('30')
   const valid = day.startsWith(month) && !!prior && prior<day && /^\d{1,3}$/.test(days)
-  const {items,posted,inflows,outflows} = reconcile(rows,account,day,prior,Number(days))
+  const {items,posted,inflows,outflows} = reconcile(rows,account,day,prior,Number(days),rules.exceptions)
   const [flagged,setFlagged] = useState(false)
-  const attention = items.filter(r=>r.reason)
+  const attention = items.filter(r=>r.reason || r.exception)
+  const payees = [...new Set(rows.filter(r=>r.account.toLowerCase()===account && r.bankType==='check' && r.payee).map(r=>r.payee.toLowerCase()))]
   return <>
     <div className="pd-fields">
       <label>Statement account<select value={account} onChange={e=>setAccount(e.target.value)}>
@@ -60,6 +62,18 @@ function Reconciliation({rows,month,action}:Props) {
         <div>Payments<strong>{dollars(outflows)}</strong></div>
       </div>
       <small>Review deposits, expenses and transfers after one day. Check with the client about checks and bill payments still open from the prior statement. Other types use the age limit above.</small>
+      {payees.length>0 && <details><summary>Check exceptions for this account</summary>
+        <p>Flag system-generated checks by payee for verification. Exceptions stay in totals. Rules last while this review screen is open.</p>
+        {payees.map(payee=>{
+          const id=checkKey(account,payee)
+          return <label className="cr-choice" key={id}><input type="checkbox" checked={rules.exceptions.has(id)} onChange={e=>{
+            const exceptions = new Set(rules.exceptions)
+            if(e.target.checked) exceptions.add(id)
+            else exceptions.delete(id)
+            change({...rules,exceptions})
+          }}/>Flag checks from {rows.find(r=>r.payee.toLowerCase()===payee)?.payee}</label>
+        })}
+      </details>}
       <label className="cr-choice"><input type="checkbox" checked={flagged} onChange={e=>setFlagged(e.target.checked)}/>Only items to review ({attention.length})</label>
       <small>Oldest first. Check the original statement for missing rows and unrecorded clearings. This list cannot certify a reconciliation.</small>
       {!items.length && <p>No outstanding transactions in this export at the cutoff.</p>}
@@ -68,7 +82,7 @@ function Reconciliation({rows,month,action}:Props) {
         const r = item.rows[0]
         return <details className="pd-record" key={item.key}>
           <summary>{r.payee || r.account} · {r.ref} · {dollars(r.cents)}
-             · {item.type} {item.reason && <b>{item.reason}</b>}{item.carried && <b>Carried over</b>}</summary>
+             · {item.type} {item.exception && <b>Verify system check</b>}{item.reason && <b>{item.reason}</b>}{item.carried && <b>Carried over</b>}</summary>
           <p>{item.why}</p>
           <Decision month={month} item={item} action={action}/>
         </details>
@@ -165,8 +179,13 @@ function MonthlyClose({rows,month,action}:Props) {
   </>
 }
 
-export function CloseReview({check,client,month,action}:Actions & {check:Check;client:string}) {
+export function CloseReview({check,client,month,action,rules,change}:Actions & Settings & {check:Check;client:string}) {
   const [source,setSource] = useState<{rows:Rows;name:string;demo:boolean}>()
+  const [fiction,setFiction] = useState(()=>{
+    const f=emptyRules()
+    f.exceptions.add(checkKey('Checking','Orchard Supply'))
+    return f
+  })
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const csv = sample(check,month)
@@ -193,7 +212,7 @@ export function CloseReview({check,client,month,action}:Actions & {check:Check;c
         <button className="ghost-action" onClick={()=>{if(window.confirm('Clear these rows and unsaved edits? Saved decisions stay in history.'))setSource(undefined)}}>Clear file</button>
       </div>
       {source.demo && <small>Fictional example. Changes stay here and cannot enter client history.</small>}
-      <Panel month={month} demo={source.demo} action={source.demo?()=>null:action} rows={source.rows}/>
+      <Panel month={month} demo={source.demo} rules={source.demo?fiction:rules} change={source.demo?setFiction:change} action={source.demo?()=>null:action} rows={source.rows}/>
     </> : <div className="pm-tools">
       <button className="primary-action" disabled={busy}
         onClick={()=>read(new File([example(check,month)],'Fictional example.csv'),true)}>Try {checks[check].toLowerCase()} example</button>

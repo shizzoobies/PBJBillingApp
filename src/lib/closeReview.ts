@@ -8,6 +8,9 @@ export const checks = {
 export type Check = keyof typeof checks
 type Row = Finding['rows'][number] & { extra: string; bankType?: string }
 const bankTypes = ['check','bill payment','deposit','expense','transfer','other']
+export type ReviewRules = { exceptions:Set<string> }
+export function emptyRules():ReviewRules { return {exceptions:new Set()} }
+export const checkKey = (account:string,payee:string)=>JSON.stringify([lower(account),lower(payee)])
 export type Item = Omit<Finding,'topic'> & { key: string }
 export const dollars = (cents: number) => (cents / 100).toLocaleString('en-US',{ style:'currency', currency:'USD' })
 const lower = (s: string) => s.trim().toLowerCase()
@@ -123,7 +126,7 @@ export async function reviewTopic(month:string,key:string) {
   return month+':'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
 }
 
-export function reconcile(rows:Row[],account:string,cutoff:string,prior:string,days:number) {
+export function reconcile(rows:Row[],account:string,cutoff:string,prior:string,days:number,exceptions=new Set<string>()) {
   const posted = rows.filter(r=>lower(r.account)===lower(account) && r.date<=cutoff)
   const open = posted.filter(r=>!r.extra || r.extra>cutoff).sort((a,b)=>a.date.localeCompare(b.date))
   const items = open.map(r=>{
@@ -131,12 +134,13 @@ export function reconcile(rows:Row[],account:string,cutoff:string,prior:string,d
     const carried = r.date<=prior
     const type = r.bankType ?? 'other'
     const slow = type==='check' || type==='bill payment'
+    const exception = type==='check' && exceptions.has(checkKey(account,r.payee))
     const reason = type==='other' ? (age>=days ? 'At least '+days+' days' : '') :
       slow ? (carried ? 'Review with client' : '') : (age>1 ? 'Over one day' : '')
     const item = finding('Outstanding transaction',[r],
       'Posted '+r.date+' · '+age+' days old. '+(r.extra ? 'Cleared later on '+r.extra+'.' : 'No clearing date in this file.'),
       'Can you verify '+r.ref+' against the statement and explain why it was open on '+cutoff+'?')
-    return {...item,key:JSON.stringify([cutoff,item.key]),carried,old:age>=days,reason,type}
+    return {...item,key:JSON.stringify([cutoff,item.key]),carried,old:age>=days,reason,exception,type}
   })
   return {items,posted:posted.length,inflows:sum(open.filter(r=>r.cents>0)),outflows:-sum(open.filter(r=>r.cents<0))}
 }

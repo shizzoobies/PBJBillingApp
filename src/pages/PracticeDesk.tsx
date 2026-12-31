@@ -4,7 +4,7 @@ import { RefreshCw, Sparkles } from 'lucide-react'
 import { fetchPracticeDesk, savePracticeDecision } from '../lib/api'
 import type { Bill, Desk, DeskView, HistoryItem, Receivables, Review } from '../lib/desk'
 import { analyzeLedger, sampleLedger, type Finding } from '../lib/ledgerReview'
-import { checks, type Check } from '../lib/closeReview'
+import { checks, emptyRules, type Check, type ReviewRules } from '../lib/closeReview'
 import { CloseReview } from './CloseReview'
 import './PracticeDesk.css'
 
@@ -143,7 +143,8 @@ function ExportReview({ data, client, refresh }: { data: Review; client: string;
   </section>
 }
 
-function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh; changeMonth: (s: string)=>void }) {
+type RuleBook = Map<string,ReviewRules>
+function Packet({ data, refresh, changeMonth, book, update }: { book:RuleBook; update:(book:RuleBook)=>void; data: Review; refresh: Refresh; changeMonth: (s: string)=>void }) {
   const [search] = useSearchParams()
   const options = Object.keys(checks) as Check[]
   const check = options.find(k=>k===search.get('check'))
@@ -183,7 +184,8 @@ function Packet({ data, refresh, changeMonth }: { data: Review; refresh: Refresh
         {options.map(k=><Link key={k} to={'?view=review&check='+k} aria-current={check===k ? 'page' : undefined}>{checks[k]}</Link>)}
       </nav>
       {options.map(k=><div key={k} hidden={check!==k}>
-        <CloseReview key={client.id} check={k} month={data.month} client={client.name}
+        <CloseReview key={JSON.stringify([client.id,data.month])} check={k}
+          rules={book.get(client.id)??emptyRules()} change={rules=>update(new Map(book).set(client.id,rules))} month={data.month} client={client.name}
           action={flag=><RecordAction key={flag.topic} data={data} subject={client.id} topic={flag.topic} flag={flag} refresh={refresh}/>}/>
       </div>)}
       <div hidden={!!check}><div className="pd">
@@ -287,6 +289,7 @@ export function PracticeDesk({ view }: { view: DeskView }) {
   const [month,setMonth] = useState('')
   const [data,setData] = useState<Desk>()
   const [error,setError] = useState('')
+  const [book,update] = useState<RuleBook>(()=>new Map())
   const [revision,setRevision] = useState(0)
   const refresh = () => { setError(''); setRevision(n=>n+1) }
   useEffect(()=>{
@@ -301,7 +304,7 @@ export function PracticeDesk({ view }: { view: DeskView }) {
       <button className="ghost-action" onClick={refresh}><RefreshCw size={15} aria-hidden="true"/> Refresh</button></div>
     {error && <p role="alert">{error} <button className="link-button" onClick={()=>{setMonth('');refresh()}}>Retry current month</button></p>}
     {!data && !error && <p role="status">Loading owner records...</p>}
-    {data?.view === 'review' && <Packet data={data} refresh={refresh} changeMonth={m=>{setData(undefined);setMonth(m);setError('')}}/>}
+    {data?.view === 'review' && <Packet book={book} update={update} data={data} refresh={refresh} changeMonth={m=>{setData(undefined);setMonth(m);setError('')}}/>}
     {data?.view === 'receivables' && <Collections data={data} refresh={refresh}/>}
   </div>
 }
