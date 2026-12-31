@@ -11,8 +11,8 @@ const bankTypes = ['check','bill payment','deposit','expense','transfer','other'
 export function yearMonths(month:string) {
   return Array.from({length:Number(month.slice(5))},(_,i)=>month.slice(0,5)+String(i+1).padStart(2,'0'))
 }
-export type ReviewRules = { exceptions:Set<string> }
-export function emptyRules():ReviewRules { return {exceptions:new Set()} }
+export type ReviewRules = { limits:Map<string,number>; exceptions:Set<string> }
+export function emptyRules():ReviewRules { return {limits:new Map(),exceptions:new Set()} }
 export const checkKey = (account:string,payee:string)=>JSON.stringify([lower(account),lower(payee)])
 export const limitKey = (kind:string,account:string)=>JSON.stringify([kind,lower(account)])
 export type Item = Omit<Finding,'topic'> & { key: string }
@@ -173,7 +173,7 @@ export function questions(rows:Row[],month:string) {
 }
 
 export function closeMonth(rows:Row[],month:string,minimum:number,percent:number,
-  basis:'year'|'last'='year') {
+  limits=new Map<string,number>(),basis:'year'|'last'='year') {
   const periods = yearMonths(month)
   const history = periods.length===1 || basis==='last' ? months(month).slice(0,2).reverse() : periods
   const covered = new Set(rows.filter(r=>['expense','balance'].includes(r.kind)).map(r=>r.date.slice(0,7)))
@@ -199,8 +199,9 @@ export function closeMonth(rows:Row[],month:string,minimum:number,percent:number
       const delta = a===null || b===null ? null : b-a
       const account = records[0].account
       const key = limitKey(kind,account)
-      const flagged = delta!==null && delta!==0 && Math.abs(delta)>=minimum &&
-        Math.abs(delta)*100>=Math.abs(a!)*percent
+      const override = limits.get(key)
+      const flagged = delta!==null && delta!==0 && Math.abs(delta)>=(override??minimum) &&
+        (override!==undefined || Math.abs(delta)*100>=Math.abs(a!)*percent)
       const label = count>1 ? 'median of '+count+' reported months' : series.find(s=>s.value!==null && s.period!==month)?.period
       comparisons.push({account,kind,a,b,delta,series,key,flagged,label})
       if (flagged) {

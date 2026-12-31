@@ -19,6 +19,9 @@
 .cr-panel .pd-record summary .cr-line { display:inline-grid; width:calc(100% - 1.5rem); grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr); gap:.35rem; align-items:center; vertical-align:middle; float:none; margin:0; }
 .cr-panel .cr-line small { display:block; font-weight:400; }
 .cr-panel .cr-line span { text-align:right; }
+.cr-panel .cr-limits { display:grid; gap:.5rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr)); }
+.cr-panel .cr-limits form { display:flex; align-items:end; flex-wrap:wrap; gap:.4rem; }
+.cr-panel .cr-limits label { flex:1 1 8rem; }
 .cr-panel .cr-purchase p { margin:0; }
 .cr-panel .cr-purchase form { align-items:end; }
 @media(max-width:680px) {

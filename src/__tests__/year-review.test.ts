@@ -1,18 +1,21 @@
 import { expect, test } from 'vitest'
-import { checkKey, closeMonth, example, parseReview, reconcile, sample } from '../lib/closeReview'
+import { checkKey, closeMonth, example, limitKey, parseReview, reconcile, sample } from '../lib/closeReview'
 import { matchMessages, readMessages, sampleMessages } from '../lib/reviewMessages'
 
 const month='2026-12'
 const close=(csv:string)=>parseReview(csv,'close',month)
 const rows=close(example('close',month))
-test('use only prior observations, flag quarterly gaps',()=>{
-  const report=closeMonth(rows,month,10000,20)
+const limits=new Map([[limitKey('expense','BANK FEES'),2000],[limitKey('expense','Insurance'),100000]])
+test('use only prior observations, honor inclusive account thresholds and flag quarterly gaps',()=>{
+  const report=closeMonth(rows,month,10000,20,limits)
   const find=(a:string)=>report.comparisons.find(v=>v.account===a)
+  expect(find('Bank fees')).toMatchObject({a:2500,b:4500,flagged:true})
+  expect(find('Insurance')).toMatchObject({delta:60000,flagged:false})
   expect(find('Advertising')).toMatchObject({a:65000,b:12000,flagged:true})
   expect(find('Advertising')?.series).toHaveLength(12)
   expect(find('Rent')?.b).toBeNull()
   expect(report.items.some(i=>i.why.includes('quarterly'))).toBe(true)
-  const last=closeMonth(rows,month,10000,20,'last')
+  const last=closeMonth(rows,month,10000,20,new Map(),'last')
   expect(last.comparisons.find(c=>c.account==='Bank fees')?.flagged).toBe(false)
   expect(last.items.some(i=>i.why.includes('quarterly'))).toBe(false)
   expect(last.comparisons[0].series).toHaveLength(2)

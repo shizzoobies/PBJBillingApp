@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { matchMessages, readMessages, sampleMessages, messageHeader, type Message } from '../lib/reviewMessages'
-import { checkKey, emptyRules, example, type ReviewRules, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
+import { checkKey, emptyRules, limitKey, example, type ReviewRules, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
 
@@ -224,12 +224,12 @@ function ClientQuestions({rows,month,action,demo}:Props) {
   </>
 }
 
-function MonthlyClose({rows,month,action}:Props) {
+function MonthlyClose({rows,month,action,rules,change}:Props) {
   const [basis,setBasis] = useState<'last'|'year'>('year')
   const [minimum,setMinimum] = useState('100')
   const [percent,setPercent] = useState('20')
   const valid = /^\d{1,9}(\.\d{1,2})?$/.test(minimum) && /^\d{1,4}$/.test(percent)
-  const {items,comparisons,prior,current,missing} = closeMonth(rows,month,Math.round(Number(minimum)*100),Number(percent),basis)
+  const {items,comparisons,prior,current,missing} = closeMonth(rows,month,Math.round(Number(minimum)*100),Number(percent),rules.limits,basis)
   const previous = months(month)[1]
   const value = (n:number|null)=>n===null ? 'No data' : dollars(n)
   return <>
@@ -240,7 +240,29 @@ function MonthlyClose({rows,month,action}:Props) {
       <label>Minimum change ($)<input type="number" min="0" step="0.01" value={minimum} onChange={e=>setMinimum(e.target.value)}/></label>
       <label>Minimum change (%)<input type="number" min="0" max="9999" value={percent} onChange={e=>setPercent(e.target.value)}/></label>
     </div>
-    <small>{basis==='last' || month.endsWith('-01') ? 'Using the previous month.' : 'Using the median of earlier months reported this year for each account.'} Both limits apply. Flags are prompts to investigate.</small>
+    <small>{basis==='last' || month.endsWith('-01') ? 'Using the previous month.' : 'Using the median of earlier months reported this year for each account.'} Both limits apply unless you set a dollar limit for an account. Flags are prompts to investigate.</small>
+    <details><summary>Account limits ({comparisons.filter(r=>rules.limits.has(r.key)).length} set)</summary>
+      <p>Replace both defaults with a dollar amount for this client. Rules last while this review screen is open.</p>
+      <div className="cr-limits">
+        {comparisons.map(r=><form key={r.key} onSubmit={e=>{
+          e.preventDefault()
+          const amount = String(new FormData(e.currentTarget).get('dollars'))
+          if (!amount || !Number.isFinite(Number(amount))) return
+          change({...rules,limits:new Map(rules.limits).set(r.key,Math.round(Number(amount)*100))})
+        }}>
+          <label>{r.account} ({r.kind}) $
+            <input key={rules.limits.get(r.key)??'default'} type="number" name="dollars" required min="0" max="999999999.99" step="0.01" placeholder="Use defaults"
+              defaultValue={rules.limits.has(r.key)?rules.limits.get(r.key)!/100:''}/>
+          </label>
+          <button className="ghost-action">Apply</button>
+          {rules.limits.has(r.key) && <button type="button" className="ghost-action" onClick={()=>{
+            const limits = new Map(rules.limits)
+            limits.delete(r.key)
+            change({...rules,limits})
+          }}>Reset</button>}
+        </form>)}
+      </div>
+    </details>
     {!valid ? <p role="alert">Enter a positive amount or zero and a whole percentage from 0 to 9999.</p> : <>
       <div className="pd-totals" role="status">
         <div>{previous} expenses<strong>{value(prior)}</strong></div>
@@ -259,7 +281,7 @@ function MonthlyClose({rows,month,action}:Props) {
             <span>{r.delta===null ? 'No comparison' : r.delta===0 ? 'Unchanged' :
               dollars(Math.abs(r.delta))+(r.delta>0?' higher':' lower')}{r.flagged && <b>Review</b>}</span>
           </span></summary>
-          <p>{r.label ? 'Compared with '+r.label+' ('+value(r.a)+').' : 'No earlier amount reported.'}</p>
+          <p>{r.label ? 'Compared with '+r.label+' ('+value(r.a)+').' : 'No earlier amount reported.'} {rules.limits.has(r.key) && 'Dollar limit '+dollars(rules.limits.get(r.key)!)+'.'}</p>
           <div className="cr-series">{r.series.map((s,i)=>{
             const before = r.series[i-1]?.value
             const move = before==null || s.value===null ? null : s.value-before
@@ -287,6 +309,8 @@ export function CloseReview({check,client,month,action,rules,change}:Actions & S
   const [fiction,setFiction] = useState(()=>{
     const f=emptyRules()
     f.exceptions.add(checkKey('Checking','Orchard Supply'))
+    f.limits.set(limitKey('expense','Bank fees'),2000)
+    f.limits.set(limitKey('expense','Insurance'),100000)
     return f
   })
   const [error,setError] = useState('')
