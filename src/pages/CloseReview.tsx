@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
+import { example, checks, closeMonth, dollars, endDate, parseReview, questions, reconcile, reviewTopic, sample, type Check, type Item } from '../lib/closeReview'
 import { months, type Finding } from '../lib/ledgerReview'
 import './CloseReview.css'
 
 type Rows = ReturnType<typeof parseReview>
 type Actions = { month:string; action:(flag:Finding)=>ReactNode }
-type Props = Actions & { rows: Rows }
+type Props = Actions & { rows: Rows; demo:boolean }
 
 const formats = {
-  reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. Use the same date format for posting and clearing.',
+  reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. The optional Type column accepts check, bill payment, deposit, transfer, expense or other. Without a type the age limit applies.',
   questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from up to three preceding months. Include the payee and a positive amount. Separate split purchases before importing.',
   close:'Include both months. Use expense for positive purchases with a payee and balance for one signed closing balance per account per month. For adjustments add the Credit column, put the debit in Account and use journal or recurring with a positive amount. Repeat the same reference across months. Only recurring entries from the prior month can suggest a draft.',
 }
@@ -41,13 +41,15 @@ function Reconciliation({rows,month,action}:Props) {
   const [days,setDays] = useState('30')
   const valid = day.startsWith(month) && !!prior && prior<day && /^\d{1,3}$/.test(days)
   const {items,posted,inflows,outflows} = reconcile(rows,account,day,prior,Number(days))
+  const [flagged,setFlagged] = useState(false)
+  const attention = items.filter(r=>r.reason)
   return <>
     <div className="pd-fields">
       <label>Statement account<select value={account} onChange={e=>setAccount(e.target.value)}>
         {[...accounts].map(([a,name])=><option key={a} value={a}>{name}</option>)}</select></label>
       <label>Statement ending<input type="date" min={month+'-01'} max={endDate(month)} value={day} onChange={e=>setDay(e.target.value)}/></label>
       <label>Prior statement ending<input type="date" value={prior} onChange={e=>setPrior(e.target.value)}/></label>
-      <label>Flag at age (days)<input type="number" min="0" max="999" value={days} onChange={e=>setDays(e.target.value)}/></label>
+      <label>Other types (days)<input type="number" min="0" max="999" value={days} onChange={e=>setDays(e.target.value)}/></label>
     </div>
     {!valid ? <p role="alert">Use a cutoff in {month}, an earlier prior date and 0 to 999 whole days.</p> : !posted ?
       <p role="status">No rows posted by this cutoff. Check dates and account.</p> : <>
@@ -57,13 +59,16 @@ function Reconciliation({rows,month,action}:Props) {
         <div>Deposits<strong>{dollars(inflows)}</strong></div>
         <div>Payments<strong>{dollars(outflows)}</strong></div>
       </div>
+      <small>Review deposits, expenses and transfers after one day. Check with the client about checks and bill payments still open from the prior statement. Other types use the age limit above.</small>
+      <label className="cr-choice"><input type="checkbox" checked={flagged} onChange={e=>setFlagged(e.target.checked)}/>Only items to review ({attention.length})</label>
       <small>Oldest first. Check the original statement for missing rows and unrecorded clearings. This list cannot certify a reconciliation.</small>
       {!items.length && <p>No outstanding transactions in this export at the cutoff.</p>}
-      <More items={items} render={item=>{
+      {flagged && !attention.length && !!items.length && <p>No items meet these rules. Clear the filter to see all open items.</p>}
+      <More items={flagged?attention:items} render={item=>{
         const r = item.rows[0]
         return <details className="pd-record" key={item.key}>
           <summary>{r.payee || r.account} · {r.ref} · {dollars(r.cents)}
-            {item.old && <b>At least {days} days</b>}{item.carried && <b>Carried over</b>}</summary>
+             · {item.type} {item.reason && <b>{item.reason}</b>}{item.carried && <b>Carried over</b>}</summary>
           <p>{item.why}</p>
           <Decision month={month} item={item} action={action}/>
         </details>
@@ -161,17 +166,17 @@ function MonthlyClose({rows,month,action}:Props) {
 }
 
 export function CloseReview({check,client,month,action}:Actions & {check:Check;client:string}) {
-  const [source,setSource] = useState<{rows:Rows;name:string}>()
+  const [source,setSource] = useState<{rows:Rows;name:string;demo:boolean}>()
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const csv = sample(check,month)
-  async function read(file:File) {
+  async function read(file:File,demo=false) {
     setBusy(true)
     setError('')
     try {
       if (file.size>2_000_000) throw Error('Use a CSV under 2 MB.')
       const rows = parseReview(await file.text(),check,month)
-      setSource({rows,name:file.name})
+      setSource({rows,name:file.name,demo})
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to read this file.') }
     finally {setBusy(false)}
   }
@@ -187,10 +192,11 @@ export function CloseReview({check,client,month,action}:Actions & {check:Check;c
       <div className="pm-header"><strong>{source.name} · {source.rows.length} rows</strong>
         <button className="ghost-action" onClick={()=>{if(window.confirm('Clear these rows and unsaved edits? Saved decisions stay in history.'))setSource(undefined)}}>Clear file</button>
       </div>
-      <Panel month={month} action={action} rows={source.rows}/>
+      {source.demo && <small>Fictional example. Changes stay here and cannot enter client history.</small>}
+      <Panel month={month} demo={source.demo} action={source.demo?()=>null:action} rows={source.rows}/>
     </> : <div className="pm-tools">
-      {['localhost','127.0.0.1'].includes(location.hostname) && <button className="primary-action" disabled={busy}
-        onClick={()=>read(new File([csv],'Fictional example.csv'))}>Try {checks[check].toLowerCase()} example</button>}
+      <button className="primary-action" disabled={busy}
+        onClick={()=>read(new File([example(check,month)],'Fictional example.csv'),true)}>Try {checks[check].toLowerCase()} example</button>
       <input type="file" aria-label={'Choose '+checks[check]+' CSV'} accept=".csv,text/csv" disabled={busy} onChange={e=>{
         const file=e.target.files?.[0]
         e.target.value=''

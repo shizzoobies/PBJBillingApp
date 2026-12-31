@@ -6,7 +6,8 @@ export const checks = {
   close: 'Monthly close',
 }
 export type Check = keyof typeof checks
-type Row = Finding['rows'][number] & { extra: string }
+type Row = Finding['rows'][number] & { extra: string; bankType?: string }
+const bankTypes = ['check','bill payment','deposit','expense','transfer','other']
 export type Item = Omit<Finding,'topic'> & { key: string }
 export const dollars = (cents: number) => (cents / 100).toLocaleString('en-US',{ style:'currency', currency:'USD' })
 const lower = (s: string) => s.trim().toLowerCase()
@@ -21,13 +22,13 @@ export const endDate = (month: string) => {
 
 export function sample(check: Check, month: string) {
   const [now,last,older] = months(month)
-  if (check === 'reconcile') return [header+'Cleared',
-    older+'-19,Orchard Supply,Checking,-420.50,1082,',
-    last+'-25,Card settlement,Checking,685.70,D92,'+now+'-20',
-    last+'-28,River Mill,Checking,-130,1083,',
-    now+'-07,Valley Print,Checking,-310,1094,',
-    now+'-10,Online sales,Checking,1250,D94,',
-    now+'-08,Telephone,Company card,-49.50,C15,'].join('\n')
+  if (check === 'reconcile') return [header+'Cleared,Type',
+    older+'-19,Orchard Supply,Checking,-420.50,1082,,check',
+    last+'-25,Card settlement,Checking,685.70,D92,'+now+'-20,deposit',
+    last+'-28,River Mill,Checking,-130,1083,,bill payment',
+    now+'-07,Valley Print,Checking,-310,1094,,check',
+    now+'-10,Online sales,Checking,1250,D94,,deposit',
+    now+'-08,Telephone,Company card,-49.50,C15,,expense'].join('\n')
   if (check === 'questions') return [header+'Kind',
     older+'-12,Valley Print,Printing,75,A1,expense',
     last+'-10,Valley Print,Printing,95,A2,expense',
@@ -49,10 +50,19 @@ export function sample(check: Check, month: string) {
     endDate(last)+',,Insurance expense,175,Policy A,recurring,Prepaid insurance'].join('\n')
 }
 
+export function example(check:Check,month:string) {
+  const basic = sample(check,month)
+  if (check==='questions') return basic
+  if (check==='reconcile') return [basic,
+    month+'-05,Orchard Supply,Checking,-26,1099,,check',
+    endDate(month)+',Online sales,Checking,600,D96,,transfer'].join('\n')
+  return basic
+}
+
 export function parseReview(text: string, check: Check, month: string): Row[] {
   const [head,...body] = csvRecords(text.replace(/^\uFEFF/,''),7)
   const base = header + (check === 'reconcile' ? 'Cleared' : 'Kind')
-  if (!head || ![base,...(check==='close' ? [base+',Credit'] : [])].some(h =>
+  if (!head || ![base,...(check==='close' ? [base+',Credit'] : check==='reconcile' ? [base+',Type'] : [])].some(h =>
     h.split(',').length===head.length && lower(head.join(','))===lower(h))) {
     throw Error('Use the columns in the sample for '+checks[check]+', in order.')
   }
@@ -69,7 +79,8 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
     }
     const cents = Math.round(Number(amount)*100)
     const period = date.slice(0,7)
-    if (kind==='bank') {
+    if (check==='reconcile') {
+      if (credit && !bankTypes.includes(lower(credit))) fail('Use check, bill payment, deposit, expense, transfer or other for Type.')
       if (!cents || !ref || (extra && (!validDate(extra) || extra<date))) fail('Use a reference, nonzero amount and valid clearing date on or after posting, or leave Cleared blank.')
     } else {
       if (!periods.includes(period)) fail('Use the review month and up to three preceding months.')
@@ -85,7 +96,7 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
       kind==='bank' ? ['bank',lower(account),lower(ref)] : [date,lower(payee),lower(account),cents,lower(ref),kind])
     if (seen.has(key)) fail('Duplicate record. Use unique references and one closing balance per account per month.')
     seen.add(key)
-    return {date,payee,account,cents,ref,kind,extra}
+    return {date,payee,account,cents,ref,kind,extra,...(kind==='bank' && credit ? {bankType:lower(credit)} : {})}
   })
   if (!rows.length) throw Error('The file has no transactions.')
   if (check==='questions' && !rows.some(r=>r.kind==='question')) throw Error('Include at least one open question for '+month+'.')
@@ -118,10 +129,14 @@ export function reconcile(rows:Row[],account:string,cutoff:string,prior:string,d
   const items = open.map(r=>{
     const age = (Date.parse(cutoff)-Date.parse(r.date))/86400000
     const carried = r.date<=prior
+    const type = r.bankType ?? 'other'
+    const slow = type==='check' || type==='bill payment'
+    const reason = type==='other' ? (age>=days ? 'At least '+days+' days' : '') :
+      slow ? (carried ? 'Review with client' : '') : (age>1 ? 'Over one day' : '')
     const item = finding('Outstanding transaction',[r],
       'Posted '+r.date+' · '+age+' days old. '+(r.extra ? 'Cleared later on '+r.extra+'.' : 'No clearing date in this file.'),
       'Can you verify '+r.ref+' against the statement and explain why it was open on '+cutoff+'?')
-    return {...item,key:JSON.stringify([cutoff,item.key]),carried,old:age>=days}
+    return {...item,key:JSON.stringify([cutoff,item.key]),carried,old:age>=days,reason,type}
   })
   return {items,posted:posted.length,inflows:sum(open.filter(r=>r.cents>0)),outflows:-sum(open.filter(r=>r.cents<0))}
 }

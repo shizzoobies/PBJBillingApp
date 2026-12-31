@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2026-12-31. Bookkeeping Review release 1 of 5.** Alex approved separate releases from 912b6ec8 and a final voice document refresh. See section 5, the [plan](plans/review-dec31.md) and Updates for live verification. No QuickBooks sending, automatic mail, mailbox access or hosted AI processing of files.
+
 **2026-12-30. Bookkeeping Review release 3 of 3.** Alex authorized sequential delivery from reviewed 9cc3e972. Check live health and Updates for current verification status. Keep QuickBooks sending and automatic mail off for these tools. See [plan](plans/close-review-dec30.md).
 
 **2026-12-29. Engagement release.** Alex approved the six engagement updates, the template cleanup and the two-document PBJ voice refresh. Base 382ebe34, reviewed work 0d1d1fc9. Check health, authenticated rollout and Updates for the actual status. See docs/plans/engagement-sections-dec29.md. Keep all existing agreements and proposals unchanged. No client sends or QuickBooks writes. Historical Client Recap correction 382ebe34 was released and Alex's reply to Brittany sent.
@@ -1943,6 +1945,12 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+### 2026-12-31. Bookkeeping Review
+
+- featreq-034ae29e. Review uncleared transactions by type at each statement.
+
+Use separate releases and check health, rollout, assets and live fictional examples before marking each Shipped. No schema changes. Brittany is checking legal requirements. Keep real account imports and mailbox access separate.
 
 **2026-12-30. Bookkeeping review.** Included through this release are Reconciliation featreq-ed144c25, Ask My Accountant featreq-d6305f80, Monthly close featreq-5e5be893. Use the existing owner history. Files stay in memory. Test with fictional samples until Brittany confirms permissions and reporting rules. Show me links appear only for shipped items.
 
