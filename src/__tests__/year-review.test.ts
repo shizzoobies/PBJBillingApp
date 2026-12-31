@@ -1,8 +1,33 @@
 import { expect, test } from 'vitest'
-import { checkKey, parseReview, reconcile, sample } from '../lib/closeReview'
+import { checkKey, closeMonth, example, parseReview, reconcile, sample } from '../lib/closeReview'
 import { matchMessages, readMessages, sampleMessages } from '../lib/reviewMessages'
 
 const month='2026-12'
+const close=(csv:string)=>parseReview(csv,'close',month)
+const rows=close(example('close',month))
+test('use only prior observations, flag quarterly gaps',()=>{
+  const report=closeMonth(rows,month,10000,20)
+  const find=(a:string)=>report.comparisons.find(v=>v.account===a)
+  expect(find('Advertising')).toMatchObject({a:65000,b:12000,flagged:true})
+  expect(find('Advertising')?.series).toHaveLength(12)
+  expect(find('Rent')?.b).toBeNull()
+  expect(report.items.some(i=>i.why.includes('quarterly'))).toBe(true)
+  const last=closeMonth(rows,month,10000,20,'last')
+  expect(last.comparisons.find(c=>c.account==='Bank fees')?.flagged).toBe(false)
+  expect(last.items.some(i=>i.why.includes('quarterly'))).toBe(false)
+  expect(last.comparisons[0].series).toHaveLength(2)
+  expect(closeMonth(close(example('close',month)+'\n2026-12-02,North Labs,Testing,120,Q4,expense,'),month,0,0).items.some(i=>i.why.includes('quarterly'))).toBe(false)
+})
+test('prior gaps are unknown, zero is measured, current never enters the baseline',()=>{
+  const csv=['Date,Payee,Account,Amount,Reference,Kind','2026-01-31,,Bank,0,a,balance',
+    '2026-03-31,,Bank,400,b,balance','2026-12-31,,Bank,-200,c,balance'].join('\n')
+  const result=closeMonth(close(csv),month,0,0)
+  expect(result.comparisons[0]).toMatchObject({a:20000,b:-20000,delta:-40000})
+  expect(result.missing).toHaveLength(9)
+  expect(result.comparisons[0].series[1].value).toBeNull()
+  expect(()=>close(csv.replace('2026-03','2027-03'))).toThrow()
+  expect(()=>close(csv.replace(',balance',',bank'))).toThrow()
+})
 test('statement exceptions preserve totals, age and carryover are distinct rules',()=>{
   const csv=['Date,Payee,Account,Amount,Reference,Cleared,Type',
     '2026-12-30,A,Bank,22,1,,deposit','2026-12-29,A,Bank,-6,2,,transfer',

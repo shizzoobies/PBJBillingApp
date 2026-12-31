@@ -12,7 +12,7 @@ type Props = Actions & Settings & { rows: Rows; demo:boolean }
 const formats = {
   reconcile:'Use signed amounts, a unique reference per account and a blank Cleared date for an open item. Include older outstanding transactions and later clearings. The optional Type column accepts check, bill payment, deposit, transfer, expense or other. Without a type the age limit applies.',
   questions:'Use question for each unresolved purchase in the selected month and expense for prior coding examples from January through the prior month or up to three months across year-end. Include the payee and a positive amount. Separate split purchases before importing.',
-  close:'Include both months. Use expense for positive purchases with a payee and balance for one signed closing balance per account per month. For adjustments add the Credit column, put the debit in Account and use journal or recurring with a positive amount. Repeat the same reference across months. Only recurring entries from the prior month can suggest a draft.',
+  close:'Include the current month and earlier months back to January, or the previous month. Use expense for positive purchases with a payee and balance for one signed closing balance per account per month. For adjustments add the Credit column, put the debit in Account and use journal or recurring with a positive amount. Repeat the same reference across months. Only recurring entries from the prior month can suggest a draft.',
 }
 
 function Decision({item,month,action}:Actions & {item:Item}) {
@@ -225,18 +225,22 @@ function ClientQuestions({rows,month,action,demo}:Props) {
 }
 
 function MonthlyClose({rows,month,action}:Props) {
+  const [basis,setBasis] = useState<'last'|'year'>('year')
   const [minimum,setMinimum] = useState('100')
   const [percent,setPercent] = useState('20')
   const valid = /^\d{1,9}(\.\d{1,2})?$/.test(minimum) && /^\d{1,4}$/.test(percent)
-  const {items,comparisons,prior,current} = closeMonth(rows,month,Math.round(Number(minimum)*100),Number(percent))
+  const {items,comparisons,prior,current,missing} = closeMonth(rows,month,Math.round(Number(minimum)*100),Number(percent),basis)
   const previous = months(month)[1]
   const value = (n:number|null)=>n===null ? 'No data' : dollars(n)
   return <>
     <div className="pd-fields">
+      <label>Compare with<select value={basis} onChange={e=>setBasis(e.target.value==='last'?'last':'year')}>
+        <option value="year">Year to date</option><option value="last">Previous month</option>
+      </select></label>
       <label>Minimum change ($)<input type="number" min="0" step="0.01" value={minimum} onChange={e=>setMinimum(e.target.value)}/></label>
       <label>Minimum change (%)<input type="number" min="0" max="9999" value={percent} onChange={e=>setPercent(e.target.value)}/></label>
     </div>
-    <small>Both limits apply to account movements. Missing expenses and recurring entries are checked separately.</small>
+    <small>{basis==='last' || month.endsWith('-01') ? 'Using the previous month.' : 'Using the median of earlier months reported this year for each account.'} Both limits apply. Flags are prompts to investigate.</small>
     {!valid ? <p role="alert">Enter a positive amount or zero and a whole percentage from 0 to 9999.</p> : <>
       <div className="pd-totals" role="status">
         <div>{previous} expenses<strong>{value(prior)}</strong></div>
@@ -244,9 +248,27 @@ function MonthlyClose({rows,month,action}:Props) {
         <div>Items to check<strong>{items.length}</strong></div>
         <div>Draft suggestions<strong>{items.filter(r=>r.entry).length}</strong></div>
       </div>
-      <details><summary>Compare accounts ({comparisons.length})</summary>
-        <ul>{comparisons.map(r=><li key={r.kind+r.account}><strong>{r.account}</strong> ({r.kind}) · {previous} {value(r.a)} · {month} {value(r.b)} · Change {value(r.delta)}</li>)}</ul>
-      </details>
+      {!!missing.length && <p className="pm-warn">No expense or balance rows for {missing.join(', ')}. Check coverage before relying on comparisons.</p>}
+      <section className="cr-trends">
+        <h3>Account activity</h3>
+        <small>Expand an account for monthly totals and changes from the prior month. Missing months are excluded.</small>
+        {[...comparisons].sort((a,b)=>Number(b.flagged)-Number(a.flagged)).map(r=><details key={r.key} className="pd-record">
+          <summary><span className="cr-line">
+            <strong>{r.account} <small>{r.kind}</small></strong>
+            <span>{value(r.b)}</span>
+            <span>{r.delta===null ? 'No comparison' : r.delta===0 ? 'Unchanged' :
+              dollars(Math.abs(r.delta))+(r.delta>0?' higher':' lower')}{r.flagged && <b>Review</b>}</span>
+          </span></summary>
+          <p>{r.label ? 'Compared with '+r.label+' ('+value(r.a)+').' : 'No earlier amount reported.'}</p>
+          <div className="cr-series">{r.series.map((s,i)=>{
+            const before = r.series[i-1]?.value
+            const move = before==null || s.value===null ? null : s.value-before
+            return <div key={s.period}><small>{s.period}</small><strong>{value(s.value)}</strong>
+              {move!==null && <small>{move===0?'Same as prior month':(move>0?'+':'')+dollars(move)+' vs prior month'}</small>}
+            </div>
+          })}</div>
+        </details>)}
+      </section>
       <small>Check that each export is complete. Missing rows do not establish a zero balance or justify an entry.</small>
       {!items.length && <p>No changes met these checks. Verify accounts with missing data.</p>}
       <More items={items} render={item=><details className="pd-record" key={item.key}>

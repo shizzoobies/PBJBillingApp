@@ -14,6 +14,7 @@ export function yearMonths(month:string) {
 export type ReviewRules = { exceptions:Set<string> }
 export function emptyRules():ReviewRules { return {exceptions:new Set()} }
 export const checkKey = (account:string,payee:string)=>JSON.stringify([lower(account),lower(payee)])
+export const limitKey = (kind:string,account:string)=>JSON.stringify([kind,lower(account)])
 export type Item = Omit<Finding,'topic'> & { key: string }
 export const dollars = (cents: number) => (cents / 100).toLocaleString('en-US',{ style:'currency', currency:'USD' })
 const lower = (s: string) => s.trim().toLowerCase()
@@ -62,7 +63,12 @@ export function example(check:Check,month:string) {
   if (check==='reconcile') return [basic,
     month+'-05,Orchard Supply,Checking,-26,1099,,check',
     endDate(month)+',Online sales,Checking,600,D96,,transfer'].join('\n')
-  return basic
+  return [basic,...yearMonths(month).flatMap((p,i)=>[
+    p+'-02,Union Bank,Bank fees,'+(p===month?45:25)+',F'+i+',expense,',
+    p+'-03,Oak Mutual,Insurance,'+(p===month?1400:800)+',I'+i+',expense,',
+    p+'-04,Market Media,Advertising,'+(p===month?120:650)+',M'+i+',expense,',
+    ...(p!==month && (Number(month.slice(5))-i-1)%3===0 ? [p+'-05,North Labs,Testing,375,Q'+i+',expense,'] : [])
+  ])].join('\n')
 }
 
 export function parseReview(text: string, check: Check, month: string): Row[] {
@@ -73,7 +79,7 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
     throw Error('Use the columns in the sample for '+checks[check]+', in order.')
   }
   const periods = months(month)
-  const allowed = new Set(check==='questions' ? [...periods,...yearMonths(month)] : periods)
+  const allowed = new Set([...periods,...yearMonths(month)])
   const seen = new Set<string>()
   const rows = body.map((cells,i)=>{
     const [date,payee,account,amount,ref,type,credit=''] = cells
@@ -107,7 +113,9 @@ export function parseReview(text: string, check: Check, month: string): Row[] {
   })
   if (!rows.length) throw Error('The file has no transactions.')
   if (check==='questions' && !rows.some(r=>r.kind==='question')) throw Error('Include at least one open question for '+month+'.')
-  if (check==='close' && !periods.slice(0,2).every(p=>rows.some(r=>r.date.startsWith(p)))) throw Error('Include both '+periods[1]+' and '+month+' for comparison.')
+  if (check==='close' && (!rows.some(r=>r.date.startsWith(month)) ||
+      !rows.some(r=>r.date.slice(0,7)<month && (r.date.startsWith(periods[1]) || r.date.startsWith(month.slice(0,4))))))
+    throw Error('Include '+month+' and an earlier month this year or the previous month.')
   return rows
 }
 
@@ -164,7 +172,11 @@ export function questions(rows:Row[],month:string) {
   })
 }
 
-export function closeMonth(rows:Row[],month:string,minimum:number,percent:number) {
+export function closeMonth(rows:Row[],month:string,minimum:number,percent:number,
+  basis:'year'|'last'='year') {
+  const periods = yearMonths(month)
+  const history = periods.length===1 || basis==='last' ? months(month).slice(0,2).reverse() : periods
+  const covered = new Set(rows.filter(r=>['expense','balance'].includes(r.kind)).map(r=>r.date.slice(0,7)))
   const [,last,older] = months(month)
   const current = rows.filter(r=>r.date.startsWith(month))
   const prior = rows.filter(r=>r.date.startsWith(last))
@@ -172,18 +184,28 @@ export function closeMonth(rows:Row[],month:string,minimum:number,percent:number
   const expenses = (set:Row[])=>set.filter(r=>r.kind==='expense')
   const comparisons = []
   for (const kind of ['expense','balance']) {
-    const groups = by([...prior,...current].filter(r=>r.kind===kind),r=>lower(r.account))
+    const groups = by(rows.filter(r=>r.kind===kind && history.includes(r.date.slice(0,7))),r=>lower(r.account))
     for (const records of groups.values()) {
-      const then = records.filter(r=>r.date.startsWith(last))
-      const now = records.filter(r=>r.date.startsWith(month))
-      const a = then.length ? sum(then) : null
-      const b = now.length ? sum(now) : null
+      const monthly = by(records,r=>r.date.slice(0,7))
+      const series = history.map(period=>{
+        const entries = monthly.get(period)
+        return {period,value:entries ? sum(entries) : null}
+      })
+      const earlierAmounts = series.slice(0,-1).flatMap(s=>s.value===null ? [] : [s.value]).sort((a,b)=>a-b)
+      const count = earlierAmounts.length
+      const mid = Math.floor(count/2)
+      const a = !count ? null : count%2 ? earlierAmounts[mid] : Math.round((earlierAmounts[mid-1]+earlierAmounts[mid])/2)
+      const b = series[series.length-1].value
       const delta = a===null || b===null ? null : b-a
       const account = records[0].account
-      comparisons.push({account,kind,a,b,delta})
-      if (delta!==null && delta!==0 && Math.abs(delta)>=minimum && Math.abs(delta)*100>=Math.abs(a!)*percent) {
+      const key = limitKey(kind,account)
+      const flagged = delta!==null && delta!==0 && Math.abs(delta)>=minimum &&
+        Math.abs(delta)*100>=Math.abs(a!)*percent
+      const label = count>1 ? 'median of '+count+' reported months' : series.find(s=>s.value!==null && s.period!==month)?.period
+      comparisons.push({account,kind,a,b,delta,series,key,flagged,label})
+      if (flagged) {
         items.push(finding(kind==='balance'?'Balance movement':'Expense change',records,
-          account+' moved from '+dollars(a!)+' to '+dollars(b!)+'. Change of '+dollars(delta)+'.',
+          account+' is '+dollars(Math.abs(delta))+(delta>0?' higher':' lower')+' than '+label+' ('+dollars(a!)+'). Current amount '+dollars(b!)+'.',
           'Does this change agree with the source documents and service dates?'))
       }
     }
@@ -198,11 +220,23 @@ export function closeMonth(rows:Row[],month:string,minimum:number,percent:number
       ' No expense for this payee appears this month. Check export coverage.',
       'Was this expense due this month? Verify the invoice before making an adjustment.'))
   }
+  if (history.length>=7 && currentVendors.size) {
+    const past = by(expenses(rows).filter(r=>history.includes(r.date.slice(0,7)) && !r.date.startsWith(month)),r=>lower(r.payee))
+    for (const [vendor,records] of past) {
+      const dates = new Set(records.map(r=>r.date.slice(0,7)))
+      const scheduled = history.slice(0,-1).filter((_,i)=>(history.length-1-i)%3===0)
+      if (currentVendors.has(vendor) || !scheduled.slice(-2).every(p=>dates.has(p)) ||
+          [...dates].some(p=>!scheduled.includes(p))) continue
+      items.push(finding('Possible missing expense',records,
+        'Possible quarterly pattern. This payee appeared three and six months ago. Verify the schedule and export coverage.',
+        'Was a quarterly payment due this month?'))
+    }
+  }
   const posted = new Set(current.filter(r=>['journal','recurring'].includes(r.kind)).map(r=>lower(r.ref)))
   for (const r of prior.filter(r=>r.kind==='recurring')) {
     if (posted.has(lower(r.ref))) continue
     items.push(finding('Recurring journal',[r],'No matching reference this month. Confirm the schedule and amount before saving.',
       'Does '+r.ref+' still apply this month?',{debit:r.account,credit:r.extra,amount:r.cents}))
   }
-  return {items,comparisons,prior:expenses(prior).length ? sum(expenses(prior)) : null,current:expenses(current).length ? sum(expenses(current)) : null}
+  return {items,comparisons,missing:history.filter(p=>!covered.has(p)),prior:expenses(prior).length ? sum(expenses(prior)) : null,current:expenses(current).length ? sum(expenses(current)) : null}
 }
