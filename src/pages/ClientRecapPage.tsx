@@ -405,7 +405,7 @@ export function ClientRecapPage() {
                   hours would have produced (each person at their own rate,
                   month by month); Invoice is what was billed once a
                   month's invoice is sent, else the live service revenue
-                  (Profitability keeps the live revenue); Over/Under = service value − invoice,
+                  (also used for profit); Over/Under = service value − invoice,
                   positive when the work was worth more than what was billed.
                   Reimbursements are excluded from both and keep their own
                   line + list below. UNDER is the good direction here: the firm
@@ -464,8 +464,8 @@ export function ClientRecapPage() {
               ) : null}
               {/* The reimbursements tile is gone; the figure is not. */}
               <p className="muted-text">
-                Reimbursements this period: {money(recap.billing.reimbursementTotal)} — excluded
-                from the invoice figures above.
+                One-time reimbursements recorded this period total {money(recap.billing.reimbursementTotal)}.
+                Service fees exclude both one-time and recurring reimbursements.
               </p>
               {recap.billing.reimbursements.length > 0 ? (
                 <ul className="recap-list">
@@ -953,9 +953,9 @@ export function ProfitabilityCard({
         cost
         {profit?.estimatedCost == null ? '' : ` (${money(profit.estimatedCost)})`}, where estimated
         cost is each role's estimated hours × that role's cost rate. Actual profit = service
-        revenue from the hours as invoicing prices them ({money(profit?.actualRevenue ?? null)}) −
-        actual labor cost ({money(profitability.laborCost)}), priced against the hours in the
-        table above (not the sent invoice's own figure). Reimbursements are excluded from both sides. {LABOR_COST_BASIS_NOTE}
+        revenue ({money(profit?.actualRevenue ?? null)}) − actual labor cost ({money(profitability.laborCost)}).
+        Each month uses invoiced service fees when available. Otherwise it uses the calculated fees.
+        Reimbursements are excluded from both sides. {LABOR_COST_BASIS_NOTE}
       </p>
       {monthsSentence ? <p className="recap-estimate-caption">{monthsSentence}</p> : null}
     </section>
@@ -971,14 +971,14 @@ export function ProjectionCard({ projection }: { projection: ClientRecapProjecti
   return (
     <section className="panel recap-card">
       <h3>
-        {projection.isEstimate ? 'Projected end-of-month invoice' : 'End-of-month invoice'}
+        {projection.isEstimate ? 'Projected end-of-month invoice' : projection.calculated ? 'End-of-month calculation' : 'End-of-month invoice'}
         {projection.isEstimate ? <span className="recap-badge">Estimate</span> : null}
       </h3>
       <div className="recap-stats">
         <div className="recap-stat">
           <span className="recap-stat-value">{money(projection.amount)}</span>
           <span className="recap-stat-label">
-            {projection.isEstimate ? 'Projected total' : 'Invoice total'}
+            {projection.isEstimate ? 'Projected total' : projection.calculated ? 'Calculated total' : 'Invoice total'}
           </span>
         </div>
         <div className="recap-stat">
@@ -987,9 +987,12 @@ export function ProjectionCard({ projection }: { projection: ClientRecapProjecti
         </div>
         <div className="recap-stat">
           <span className="recap-stat-value">{money(projection.reimbursementsToDate)}</span>
-          <span className="recap-stat-label">Reimbursements recorded</span>
+          <span className="recap-stat-label">{projection.isEstimate || projection.calculated ? 'Reimbursements recorded' : 'Reimbursements billed'}</span>
         </div>
       </div>
+      {projection.prepaymentTotal ? <p>Prepayments: {money(projection.prepaymentTotal)}</p> : null}
+      {projection.creditTotal ? <p>Credit applied: {money(projection.creditTotal)}</p> : null}
+      {projection.cardFeeTotal ? <p>Card fees: {money(projection.cardFeeTotal)}</p> : null}
       <p className="recap-estimate-caption">{projection.method}</p>
     </section>
   )

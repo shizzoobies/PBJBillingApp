@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2027-01-01. Client Recap local review only.** Alex approved the reporting fix for featreq-13e35282 on codex/recap-invoice-jan01. Await his review before release. Production and the disabled QuickBooks pilot are unchanged. See section 5.
+
 **2026-12-31. Bookkeeping Review release 5 of 5.** Alex approved separate releases from 912b6ec8 and a final voice document refresh. See section 5, the [plan](plans/review-dec31.md) and Updates for live verification. No QuickBooks sending, automatic mail, mailbox access or hosted AI processing of files.
 
 **2026-12-30. Bookkeeping Review release 3 of 3.** Alex authorized sequential delivery from reviewed 9cc3e972. Check live health and Updates for current verification status. Keep QuickBooks sending and automatic mail off for these tools. See [plan](plans/close-review-dec30.md).
@@ -1945,6 +1947,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2027-01-01. Issued invoice totals and profit, local only.** See [plan](plans/client-recap-invoice-jan01.md). The closed-month card previously rebuilt the invoice from logged hours. It now uses the same reviewed monthly rows as Billing. Profit uses issued service fees minus labor cost. Service Value still prices the recorded work. The CSV follows the report. Months without a direct invoice distinguish calculated figures from bills. Check the local October example before deploying. No change to invoices, payment handling or historical records.
 
 ### 2026-12-31. Bookkeeping Review
 

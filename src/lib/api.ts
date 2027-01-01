@@ -3960,7 +3960,7 @@ export type ClientRecap = {
     monthlyRate: number | null
     monthsInPeriod: number
     planNames: string[]
-    /** The live service revenue (what Profitability measures against). */
+    /** Service fees from issued invoices, with calculated fees for unsent months. */
     revenue: number
     /**
      * The Billing tile's Invoice: the live figure until a month's invoice has been sent,
@@ -4094,7 +4094,7 @@ export type ClientRecapEstimates = {
 
 export type ClientRecapProjection = {
   /**
-   * 'actual' — the month is closed, this is the invoice, not a projection.
+   * 'actual' means issued, or calculated for a closed month with no direct invoice.
    * 'plan' — fixed plan fee + reimbursements recorded so far.
    * 'hourly' — the larger of the estimated hours × rates and the service value so far
    *   (never scaled by business days); `method` says which one it is.
@@ -4112,6 +4112,11 @@ export type ClientRecapProjection = {
   serviceToDate?: number
   /** True when billable time was logged by someone with no usable bill rate (priced at $0). */
   hasUnratedHours?: boolean
+  /** Closed month with no issued invoice of its own. */
+  calculated?: boolean
+  prepaymentTotal?: number
+  creditTotal?: number
+  cardFeeTotal?: number
   reimbursementsToDate: number
   hoursToDate: number
   businessDaysElapsed: number

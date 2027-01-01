@@ -124,7 +124,7 @@ export function buildClientRecapCsv(recap: ClientRecap): {
     add('Billing', '', 'Plans', recap.billing.planNames.join(', '))
     add('Billing', '', 'Hourly rate', cell(recap.billing.hourlyRate))
     add('Billing', '', 'Monthly rate', cell(recap.billing.monthlyRate))
-    add('Billing', '', 'Reimbursements total', recap.billing.reimbursementTotal)
+    add('Billing', '', 'One-time reimbursements recorded', recap.billing.reimbursementTotal)
     recap.billing.reimbursements.forEach((item, index) => {
       const row = `Reimbursement ${index + 1}`
       add('Billing', row, 'Date', item.date)
@@ -201,14 +201,18 @@ export function buildClientRecapCsv(recap: ClientRecap): {
   // ---- Projected invoice (monthly recaps, owner only) ----
   if (recap.projection) {
     const p = recap.projection
-    add('Projected invoice', '', 'Estimate?', p.isEstimate ? 'Yes' : 'No')
-    add('Projected invoice', '', p.isEstimate ? 'Projected total' : 'Invoice total', cell(p.amount))
-    add('Projected invoice', '', 'Service', cell(p.serviceAmount))
-    add('Projected invoice', '', 'Reimbursements recorded', p.reimbursementsToDate)
-    add('Projected invoice', '', 'Hours to date', p.hoursToDate)
-    add('Projected invoice', '', 'Business days elapsed', p.businessDaysElapsed)
-    add('Projected invoice', '', 'Business days in month', p.businessDaysInMonth)
-    add('Projected invoice', '', 'Basis', p.method)
+    const section = p.isEstimate ? 'Projected invoice' : p.calculated ? 'End-of-month calculation' : 'End-of-month invoice'
+    add(section, '', 'Estimate?', p.isEstimate ? 'Yes' : 'No')
+    add(section, '', p.isEstimate ? 'Projected total' : p.calculated ? 'Calculated total' : 'Invoice total', cell(p.amount))
+    add(section, '', 'Service', cell(p.serviceAmount))
+    add(section, '', p.isEstimate || p.calculated ? 'Reimbursements recorded' : 'Reimbursements billed', p.reimbursementsToDate)
+    if (p.prepaymentTotal) add(section, '', 'Prepayments', p.prepaymentTotal)
+    if (p.creditTotal) add(section, '', 'Credit applied', p.creditTotal)
+    if (p.cardFeeTotal) add(section, '', 'Card fees', p.cardFeeTotal)
+    add(section, '', 'Hours to date', p.hoursToDate)
+    add(section, '', 'Business days elapsed', p.businessDaysElapsed)
+    add(section, '', 'Business days in month', p.businessDaysInMonth)
+    add(section, '', 'Basis', text(p.method))
   }
 
   // ---- Tasks & workflow ----

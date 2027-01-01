@@ -207,7 +207,7 @@ describe('buildClientRecapCsv', () => {
     expect(find(rows, 'Time & hours', 'Bookkeeper', 'Cost over/under direction')).toBe('over')
     expect(find(rows, 'Time & hours', 'Total', 'Cost over/under direction')).toBe('over')
     expect(find(rows, 'Billing', '', 'Plans')).toBe('Monthly Bookkeeping')
-    expect(find(rows, 'Billing', '', 'Reimbursements total')).toBe(50)
+    expect(find(rows, 'Billing', '', 'One-time reimbursements recorded')).toBe(50)
     expect(find(rows, 'Billing', 'Reimbursement 1', 'Description')).toBe('Filing fee')
     expect(find(rows, 'Billing', 'Reimbursement 1', 'Amount')).toBe(50)
   })
@@ -313,6 +313,24 @@ describe('buildClientRecapCsv', () => {
     const { rows: r } = buildClientRecapCsv(tricky)
     expect(find(r, 'Billing', 'Reimbursement 1', 'Description')).toBe(`'=HYPERLINK("x")`)
     expect(find(r, 'Tasks', `'-Minus first (2026-01-05)`, 'Title')).toBe(`'-Minus first`)
+  })
+
+  it('exports the issued breakdown separately from recorded expenses', () => {
+    const { rows: billed } = buildClientRecapCsv({
+      ...RECAP,
+      projection: {
+        basis: 'actual', isEstimate: false, amount: 105.50, serviceAmount: 112.50,
+        reimbursementsToDate: 10, creditTotal: -20, cardFeeTotal: 3,
+        hoursToDate: 0.73, businessDaysElapsed: 22, businessDaysInMonth: 22,
+        method: 'From invoice #12',
+      },
+    })
+    const section = 'End-of-month invoice'
+    expect(find(billed, section, '', 'Invoice total')).toBe(105.50)
+    expect(find(billed, section, '', 'Service')).toBe(112.50)
+    expect(find(billed, section, '', 'Reimbursements billed')).toBe(10)
+    expect(find(billed, section, '', 'Credit applied')).toBe(-20)
+    expect(find(billed, section, '', 'Card fees')).toBe(3)
   })
 
   it('includes the projection when there is one', () => {

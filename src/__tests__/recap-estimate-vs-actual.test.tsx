@@ -279,7 +279,7 @@ describe('Profitability — estimate, actual, over/under for profit', () => {
     )
     const caption = screen.getByText(/Estimated profit = expected revenue/)
     expect(caption).toHaveTextContent(/estimated hours × that role's cost rate/)
-    expect(caption).toHaveTextContent(/Actual profit = service revenue from the hours as invoicing prices them/)
+    expect(caption).toHaveTextContent(/Each month uses invoiced service fees when available/)
     expect(caption).toHaveTextContent(/Reimbursements are excluded from both sides/)
   })
 
@@ -317,19 +317,31 @@ describe('Projected invoice card', () => {
     expect(screen.getByText(/Estimated hours × rates/)).toBeInTheDocument()
   })
 
-  it('drops the estimate framing once the month is closed', () => {
+  it('labels closed months without an issued invoice as calculations', () => {
+    render(<ProjectionCard projection={{ ...hourly, basis: 'actual', isEstimate: false,
+      calculated: true, method: 'October is closed. Not invoiced yet.' }} />)
+    expect(screen.getByRole('heading', { name: 'End-of-month calculation' })).toBeInTheDocument()
+    expect(screen.getByText('Calculated total')).toBeInTheDocument()
+    expect(screen.queryByText('Invoice total')).not.toBeInTheDocument()
+  })
+
+  it('identifies the issued invoice and explains non-service amounts', () => {
     render(
       <ProjectionCard
         projection={{
           ...hourly,
           basis: 'actual',
           isEstimate: false,
-          method: 'August 2026 is closed — this is the invoice as it stands, not a projection.',
+          method: 'From invoice #12',
+          prepaymentTotal: 20, creditTotal: -23, cardFeeTotal: 3,
         }}
       />,
     )
     expect(screen.getByRole('heading', { name: 'End-of-month invoice' })).toBeInTheDocument()
     expect(screen.getByText(/Invoice total/)).toBeInTheDocument()
+    expect(screen.getByText('From invoice #12')).toBeInTheDocument()
+    expect(screen.getByText('Reimbursements billed')).toBeInTheDocument()
+    expect(screen.getByText('Credit applied: -$23.00')).toBeInTheDocument()
     expect(screen.queryByText('Estimate')).not.toBeInTheDocument()
   })
 })
