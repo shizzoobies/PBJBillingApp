@@ -8,6 +8,8 @@ import { createReadStream, existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { reviewedInvoiceSnapshot } from './lib/reviewed-invoice.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
@@ -8614,8 +8616,7 @@ const server = createServer(async (request, response) => {
         return
       }
 
-      // Read before anything slow happens. The only field it may carry is
-      // `to` — the addresses the owner left ticked in the send dialog.
+      // Read the recipient choices and any optional send guards before doing work.
       let sendPayload = null
       try {
         sendPayload = await readJsonBody(request)
@@ -8636,6 +8637,17 @@ const server = createServer(async (request, response) => {
         sendJson(response, 409, {
           error: 'invoice_voided',
           message: 'This invoice is voided, so it cannot be sent.',
+        })
+        return
+      }
+      // A list send is only a first send of the exact reviewed invoice.
+      // This snapshot is a precondition only. All billing data comes from the store.
+      if (sendPayload?.reviewed !== undefined &&
+          (invoice.status !== 'reviewed' || invoice.sentAt ||
+           !isDeepStrictEqual(sendPayload.reviewed, JSON.parse(JSON.stringify(reviewedInvoiceSnapshot(invoice)))))) {
+        sendJson(response, 409, {
+          error: 'invoice_changed',
+          message: 'This invoice changed or was already sent. Check the latest invoice before sending. Nothing was emailed.',
         })
         return
       }

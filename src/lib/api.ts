@@ -1,4 +1,5 @@
-﻿import type { ComparisonInput, SavedComparison } from './scopeComparisons'
+﻿import { reviewedInvoiceSnapshot } from '../../lib/reviewed-invoice.js'
+import type { ComparisonInput, SavedComparison } from './scopeComparisons'
 import {
   ApiError,
   type ActivityEntry,
@@ -5679,7 +5680,7 @@ export async function sendInvoiceRequest(
   extra?: string[],
   // `allowUnpaidPrepayment` is the owner's "Send anyway" after the server refused with
   // `prepayment_unpaid` (a later month of a billing period whose prepayment is not paid).
-  options?: { allowUnpaidPrepayment?: boolean },
+  options?: { allowUnpaidPrepayment?: boolean; reviewed?: PersistedInvoice },
 ) {
   const response = await apiFetch(`/api/invoices/${encodeURIComponent(invoiceId)}/send`, {
     credentials: 'same-origin',
@@ -5690,6 +5691,7 @@ export async function sendInvoiceRequest(
       ...(to ? { to } : {}),
       ...(extra && extra.length > 0 ? { extra } : {}),
       ...(options?.allowUnpaidPrepayment ? { allowUnpaidPrepayment: true } : {}),
+      ...(options?.reviewed ? { reviewed: reviewedInvoiceSnapshot(options.reviewed) } : {}),
     }),
   })
   if (!response.ok) {

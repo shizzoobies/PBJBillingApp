@@ -57,6 +57,7 @@ import {
   setClientInvoiceNote,
   updateInvoiceRequest,
 } from '../lib/api'
+import { ReviewedInvoiceSend } from './ReviewedInvoiceSend'
 import { InvoicePreviewModal } from './InvoicePreviewModal'
 import { InvoiceAdvanceSection } from './InvoiceAdvanceSection'
 import { RecipientChoices, RecipientPicker } from './RecipientPicker'
@@ -1981,6 +1982,11 @@ export function InvoiceMonthRun({
     setError(null)
     try {
       const updated = await updateInvoiceRequest(invoiceId, body)
+      // A newly reviewed row should show its Send shortcut when she switches tabs.
+      // Leave any other editor she opened while this save was pending alone.
+      if (body.status === 'reviewed' && updated.status === 'reviewed') {
+        setOpenId((current) => current === invoiceId ? null : current)
+      }
       const reread = holdMayChange(updated)
       setInvoices((current) =>
         current.map((invoice) =>
@@ -2257,7 +2263,7 @@ export function InvoiceMonthRun({
           {error}
         </p>
       ) : null}
-      {note ? <p className="invoice-run-note">{note}</p> : null}
+      {note ? <p className="invoice-run-note" role="status">{note}</p> : null}
 
       {loading ? <p className="invoice-run-empty">Loading…</p> : null}
       {!loading && ordered.length === 0 ? (
@@ -2916,6 +2922,24 @@ function InvoiceRow({
           ) : null}
         </span>
       </button>
+      {!open && invoice.status === 'reviewed' && !invoice.sentAt && !noEmail && !optedOut &&
+        !scope.previewMode && recipients.reason !== MASTER_RECIPIENT_UNSET_REASON && (
+          <ReviewedInvoiceSend
+            invoice={invoice}
+            clientName={clientName}
+            recipients={recipients}
+            held={busy ? 'Wait for the current action to finish' : remindHeld}
+            onSent={(updated) => {
+              onInvoiceChanged(updated)
+              onNotice?.(`Sent ${invoice.number ?? 'invoice'} for ${clientName}.`)
+              document.getElementById('invoice-run-tab-reviewed')?.focus({ preventScroll: true })
+            }}
+            onMoved={(err) => {
+              onRefusal(err.message)
+              void onInvoiceMoved()
+            }}
+          />
+        )}
       {/* Send reminder, on the row (Sent and Past due; a Payment failed row has the
           editor's). A small button beside the amount rather than inside the
           summary button, and gone while the row is open, where the editor has its

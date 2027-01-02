@@ -68,3 +68,57 @@
   .invoice-run-heading .period-control { justify-content: space-between; }
   .invoice-run-actions .primary-action { justify-content: center; }
 }
+
+/* Keep the action separate from the button that expands the invoice. */
+.invoice-run-row:has(> .invoice-row-send) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.invoice-run-row:has(> .invoice-row-send) > :not(.invoice-run-summary, .invoice-row-send) {
+  grid-column: 1 / -1;
+}
+
+.invoice-run-row .invoice-row-send {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  margin: .4rem .75rem .4rem 0;
+}
+
+.invoice-row-confirm {
+  color: inherit;
+  width: min(32rem, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-wrap: anywhere;
+}
+
+.invoice-row-confirm::backdrop { background: rgb(32 24 35 / 52%); }
+
+.invoice-row-confirm-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .25rem 1rem;
+  padding: .85rem;
+  border-radius: .6rem;
+  background: var(--surface-muted, #f6f6f7);
+}
+
+.invoice-row-confirm-summary span { grid-column: 1 / -1; font-size: .875rem; }
+.invoice-row-confirm .invoice-recipient-choice { min-width: 0; }
+.invoice-row-confirm .invoice-recipient-add { min-width: 0; }
+.invoice-row-confirm .modal-body { grid-template-columns: minmax(0, 1fr); }
+.invoice-row-confirm :focus-visible, .invoice-row-send:focus-visible {
+  outline: 3px solid var(--berry);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .invoice-run-row:has(> .invoice-row-send) { grid-template-columns: minmax(0, 1fr); }
+  .invoice-run-row .invoice-row-send { justify-self: end; margin-top: 0; }
+  .invoice-row-confirm .modal-body { padding: 16px; }
+  .invoice-row-confirm .invoice-recipient-choice { display: grid; grid-template-columns: auto 1fr; gap: .25rem .5rem; }
+  .invoice-row-confirm .invoice-recipient-email { grid-column: 2; }
+}
