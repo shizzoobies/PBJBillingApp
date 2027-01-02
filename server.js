@@ -13935,6 +13935,32 @@ const server = createServer(async (request, response) => {
     // and JSON on every write. An engagement letter goes to its party and nowhere
     // else (the Letters rule, Alex 2026-10-08): no owner copy of the document.
 
+    if (normalizedPath === '/api/engagement-fee-wording' && request.method === 'PUT') {
+      const session = await requireSession(request, response)
+      if (!session) return
+      if (session.user.role !== 'owner' || isCrossSiteOrigin(request)) {
+        sendJson(response, 403, { error: 'Only owners can edit engagement wording here.' })
+        return
+      }
+      if (!isJsonContentType(request)) {
+        sendJson(response, 415, { error: 'application/json required' })
+        return
+      }
+      const payload = await readJsonBody(request)
+      const result = await appDataStore.saveFeeWording(payload?.wording, payload?.expected)
+      if (result === 'invalid') {
+        sendJson(response, 400, { error: 'Check the wording and keep each required field exactly once.' })
+        return
+      }
+      if (result === 'stale') {
+        sendJson(response, 409, { error: 'The fee wording changed elsewhere. Copy your edits, then reload to compare.' })
+        return
+      }
+      await appDataStore.recordActivity(session.user.id, 'firm_settings_updated', 'Engagement fee wording')
+      sendJson(response, 200, await appDataStore.getFirmSettings(), { 'Cache-Control': 'no-store' })
+      return
+    }
+
     // GET /api/engagement-sections - the section library (seeded on the first read).
     if (normalizedPath === '/api/engagement-sections' && request.method === 'GET') {
       const session = await requireSession(request, response)

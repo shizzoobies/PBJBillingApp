@@ -226,6 +226,20 @@ export async function updateFirmSettingsRequest(patch: Partial<FirmSettings>) {
   return (await response.json()) as FirmSettings
 }
 
+type FeeWording = import('../../lib/engagement-fee-wording.js').FeeWording
+
+export async function saveFeeWordingRequest(wording: FeeWording, expected: FeeWording | null) {
+  const response = await apiFetch('/api/engagement-fee-wording', {
+    credentials: 'same-origin', method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ wording, expected }),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new ApiError(response.status, body?.error || 'Could not save the fee wording.')
+  }
+  return (await response.json()) as FirmSettings
+}
+
 export async function fetchPublicFirmSettings(signal?: AbortSignal) {
   const response = await apiFetch('/api/firm-settings/public', {
     credentials: 'same-origin',

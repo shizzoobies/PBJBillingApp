@@ -20,7 +20,7 @@ export function EngagementTermsPreview({ proposal, pricing, details }: {
   if (!snapshot?.lines.length) return <p>Price the proposal to preview its letter terms.</p>
   const selected = new Map(proposal.selections.map(line => [line.serviceId, line]))
   const { values, warnings } = summarizeEngagement({
-    ...snapshot, inputs: proposal.inputs, engagementDetails: details,
+    ...snapshot, feeWording: pricing.feeWording, inputs: proposal.inputs, engagementDetails: details,
     additionalServices: snapshotAdditionalServices(details.additionalServiceIds ?? [], pricing.services),
     lines: snapshot.lines.map(line => {
       const entry = selected.get(line.serviceId ?? '')

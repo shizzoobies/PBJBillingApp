@@ -147,7 +147,11 @@ export function SettingsPage() {
         { id: 'proposals', label: 'Proposals', content: <>
           <ProposalPricingSection settings={settings} onCommit={commit} forceExpand={hash === '#proposal-pricing'} />
           <QuestionnaireQuestionsSection settings={settings} onCommit={commitOrThrow} />
-          <EngagementSectionsSection pricing={settings.proposalPricing ?? defaultProposalPricing()} />
+          <EngagementSectionsSection pricing={settings.proposalPricing ?? defaultProposalPricing()} onWordingSaved={updated => {
+            setSettings(updated)
+            setFirmSettings(updated)
+            flashSaved()
+          }} />
         </> },
         { id: 'firm-profile', label: 'Firm profile', content: <>
           <ContactSection settings={settings} onCommit={commit} />

@@ -27466,6 +27466,19 @@ describe('proposal pricing in firm settings (file backend)', () => {
     await writeFile(localDataPath, JSON.stringify(data, null, 2))
   })
 
+  it('saves fee wording independently of stale pricing edits and rejects parallel edits', async () => {
+    const { defaultFeeWording } = await import('../lib/engagement-fee-wording.js')
+    const pricing = (await store.getFirmSettings()).proposalPricing
+    const wording = { ...defaultFeeWording, monthly: 'Each month we charge {{amount}}.' }
+    expect(await store.saveFeeWording({ ...wording, sentence: 'missing amount' }, null)).toBe('invalid')
+    expect(await store.saveFeeWording(wording, null)).toBe('saved')
+    expect(await store.saveFeeWording(defaultFeeWording, null)).toBe('stale')
+    await store.updateFirmSettings({ proposalPricing: { ...pricing, feeWording: defaultFeeWording } })
+    const current = (await store.getFirmSettings()).proposalPricing
+    expect(current).toEqual({ ...pricing, feeWording: wording })
+    expect(await store.saveFeeWording(defaultFeeWording, wording)).toBe('saved')
+  })
+
   it('reads the seed catalog, with her confirmed rates, before anything is saved', async () => {
     const settings = await store.getFirmSettings()
     // A null catalog (production today) reads the seed - no data write needed.
@@ -27535,6 +27548,16 @@ describe('proposal pricing in firm settings (postgres branch)', () => {
     }
   }
 
+  it('compares the prior fee wording inside the update without writing a catalog', async () => {
+    const { defaultFeeWording } = await import('../lib/engagement-fee-wording.js')
+    const fake = firmSettingsPool({ name: 'Sample', proposal_pricing: null })
+    expect(await postgresStore(fake).saveFeeWording(defaultFeeWording, null)).toBe('saved')
+    expect(fake.statements).toHaveLength(1)
+    expect(fake.statements[0].text).toContain('jsonb_set')
+    expect(fake.statements[0].text).toContain("proposal_pricing -> 'feeWording') is not distinct from $2")
+    expect(fake.statements[0].params).toEqual([JSON.stringify(defaultFeeWording), null])
+  })
+
   it('selects the column and reads a NULL column as the seed', async () => {
     const fake = firmSettingsPool({ name: 'PB&J', proposal_pricing: null })
     const settings = await postgresStore(fake).getFirmSettings()
@@ -27551,7 +27574,7 @@ describe('proposal pricing in firm settings (postgres branch)', () => {
     const insert = fake.statements.find((s) => /^insert into firm_settings/i.test(s.text))
     expect(insert.text).toMatch(/\$17::jsonb/)
     expect(insert.text).toMatch(
-      /proposal_pricing = coalesce\(excluded\.proposal_pricing, firm_settings\.proposal_pricing\)/,
+      /when excluded\.proposal_pricing is null then firm_settings\.proposal_pricing/,
     )
     expect(JSON.parse(insert.params[16]).rates).toEqual({
       bookkeeper: 75,

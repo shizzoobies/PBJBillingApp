@@ -9,6 +9,7 @@ import type { LetterPlaceholder, LetterTemplateText, LetterValues } from './lett
 export declare const ENGAGEMENT_PLACEHOLDERS: ReadonlyArray<LetterPlaceholder>
 
 export type EngagementFigures = {
+  feeWording?: import('./engagement-fee-wording.js').FeeWording
   totals?: {
     monthly?: number
     annual?: number

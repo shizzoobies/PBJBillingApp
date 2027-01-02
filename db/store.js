@@ -123,6 +123,7 @@ import {
   splitSiblings,
   splitSignRefusal,
 } from '../lib/proposal-split.js'
+import { cleanFeeWording } from '../lib/engagement-fee-wording.js'
 import { DEFAULT_ENGAGEMENT_SECTIONS, EMAIL_SECTION_KEY, sanitizeEngagementSections } from '../lib/engagement-sections.js'
 import { assembleEngagement } from '../lib/engagement-assemble.js'
 import { engagementChangedSinceSent, engagementHash } from '../lib/engagement-hash.js'
@@ -31771,6 +31772,7 @@ export class AppDataStore {
       totals,
       lines,
       hoursByRole,
+      ...(firm?.proposalPricing?.feeWording ? { feeWording: firm.proposalPricing.feeWording } : {}),
       ...(Object.keys(engagementDetails).length ? { engagementDetails } : {}),
       ...(optionalIds ? { additionalServices: snapshotAdditionalServices(optionalIds, firm?.proposalPricing?.services) } : {}),
       paymentTerms: String(linkedClient?.paymentTerms || firm?.clientDefaults?.paymentTerms || ''),
@@ -32174,6 +32176,7 @@ export class AppDataStore {
       throw new EngagementStateError(refusal?.message ?? 'This client has no one to address the letter to.', 'no_addressee')
     }
     const party = AppDataStore._engagementPartyFromClient(addressee, await this._engagementClientContacts(addressee))
+    const feeWording = (await this.getFirmSettings()).proposalPricing?.feeWording
     const row = {
       id: `eng-${randomUUID().slice(0, 8)}`,
       kind: 'amendment',
@@ -32188,7 +32191,7 @@ export class AppDataStore {
       emailBody: String(letter.emailBody ?? '').replace(/\r\n?/g, '\n').trim().slice(0, ENGAGEMENT_BODY_MAX),
       letterBody: String(letter.letterBody ?? '').replace(/\r\n?/g, '\n').trim().slice(0, ENGAGEMENT_BODY_MAX),
       sectionKeys: [],
-      figures: {},
+      figures: feeWording ? { feeWording } : {},
       retainerAmount: null,
       feeMode: 'keep',
       packageId: null,
@@ -39007,6 +39010,31 @@ export class AppDataStore {
     }
   }
 
+  // Separate compare-and-save so changing the letter cannot overwrite prices.
+  async saveFeeWording(value, expected) {
+    const wording = cleanFeeWording(value)
+    const before = cleanFeeWording(expected)
+    if (!wording || (expected !== null && !before)) return 'invalid'
+    if (this.pool) {
+      const result = await this.pool.query(
+        `update firm_settings
+            set proposal_pricing = jsonb_set(coalesce(proposal_pricing, '{}'::jsonb), '{feeWording}', $1::jsonb)
+          where id = 'singleton' and (proposal_pricing -> 'feeWording') is not distinct from $2::jsonb`,
+        [JSON.stringify(wording), before ? JSON.stringify(before) : null],
+      )
+      return result.rowCount === 1 ? 'saved' : 'stale'
+    }
+    return mutateLocalData(data => {
+      const settings = data.firmSettings ??= {}
+      const catalog = settings.proposalPricing ??= {}
+      if (JSON.stringify(cleanFeeWording(catalog.feeWording)) !== JSON.stringify(before)) {
+        return { result: 'stale', changed: false }
+      }
+      catalog.feeWording = wording
+      return { result: 'saved', changed: true }
+    })
+  }
+
   async updateFirmSettings(patch) {
     const current = await this.getFirmSettings()
     const next = { ...current }
@@ -39062,6 +39090,9 @@ export class AppDataStore {
             }
           : p
       next.proposalPricing = sanitizeProposalPricing(merged)
+      // Only the dedicated owner action may change the wording.
+      delete next.proposalPricing.feeWording
+      if (current.proposalPricing.feeWording) next.proposalPricing.feeWording = current.proposalPricing.feeWording
     }
 
     // Her follow-up questionnaire questions are saved WHOLE (the Settings card
@@ -39100,7 +39131,11 @@ export class AppDataStore {
             website = excluded.website,
             ein = excluded.ein,
             client_defaults = excluded.client_defaults,
-            proposal_pricing = coalesce(excluded.proposal_pricing, firm_settings.proposal_pricing),
+            proposal_pricing = case
+              when excluded.proposal_pricing is null then firm_settings.proposal_pricing
+              when firm_settings.proposal_pricing ? 'feeWording' then
+                excluded.proposal_pricing || jsonb_build_object('feeWording', firm_settings.proposal_pricing -> 'feeWording')
+              else excluded.proposal_pricing - 'feeWording' end,
             questionnaire_custom_questions = coalesce(excluded.questionnaire_custom_questions, firm_settings.questionnaire_custom_questions),
             updated_at = now()`,
         [
@@ -39131,10 +39166,12 @@ export class AppDataStore {
       return next
     }
 
-    const data = await readJson(localDataPath)
-    data.firmSettings = next
-    await writeFile(localDataPath, JSON.stringify(data, null, 2))
-    return next
+    return mutateLocalData(data => {
+      const wording = cleanFeeWording(data.firmSettings?.proposalPricing?.feeWording)
+      if (wording) next.proposalPricing.feeWording = wording
+      data.firmSettings = next
+      return { result: next, changed: true }
+    })
   }
 
   // ---- Email-gated authentication ----

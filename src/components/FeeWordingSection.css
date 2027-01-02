@@ -1,0 +1,63 @@
+.fee-layout {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.fee-edit, .fee-line {
+  display: grid;
+  align-content: start;
+  gap: .5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fee-edit label { font-weight: 650; color: var(--plum); }
+.fee-edit code { font-size: .84rem; font-weight: 500; }
+.fee-edit .fee-detail-label, .fee-line span { font-size: .86rem; line-height: 1.5; }
+.fee-line + label { margin-top: .8rem; }
+.fee-line textarea, .fee-edit select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #948695;
+  border-radius: .55rem;
+  font: inherit;
+  line-height: 1.45;
+  padding: .65rem;
+  color: inherit;
+  background: white;
+}
+.fee-line textarea { resize: vertical; }
+.fee-edit :is(textarea, select):focus-visible { outline: 2px solid var(--plum); outline-offset: 2px; }
+.fee-line .ghost-action { justify-self: start; }
+.fee-example {
+  padding: 1rem 1.1rem;
+  background: #faf7f9;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  font-size: .91rem;
+  line-height: 1.55;
+}
+.fee-example h3, .fee-example h4 { margin: 0; color: var(--plum); font-size: 1rem; }
+.fee-example p { margin: .4rem 0 0; white-space: pre-line; }
+.fee-example h4 { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .9rem; }
+.fee-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  padding: .8rem 1rem;
+  background: #faf7f9;
+  border-left: 3px solid var(--plum);
+  border-radius: .25rem;
+  line-height: 1.45;
+}
+.fee-usage span { flex: 1 1 20rem; overflow-wrap: anywhere; }
+.fee-usage strong { display: block; }
+.fee-actions { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+@media (min-width: 960px) {
+  .fee-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); }
+}

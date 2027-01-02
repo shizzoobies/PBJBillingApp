@@ -13,6 +13,8 @@ and it has rules.**
 
 ## 0. Quick start for a brand-new session
 
+**2027-01-02. Engagement fee wording, local review.** Returned ticket featreq-1af56ad9. See [plan](plans/engagement-fee-wording.md). Changes apply to new drafts only. Await Alex before deploying. QuickBooks sending stays disabled.
+
 **2027-01-01. Reviewed invoice Send, local only.** See [plan](plans/reviewed-invoice-send.md) for featreq-3c77f59b. Await Alex's review before deploying. Client Recap f65fea4 is live, verified and Shipped. QuickBooks sending remains disabled.
 
 **2026-12-31. Bookkeeping Review release 5 of 5.** Alex approved separate releases from 912b6ec8 and a final voice document refresh. See section 5, the [plan](plans/review-dec31.md) and Updates for live verification. No QuickBooks sending, automatic mail, mailbox access or hosted AI processing of files.
@@ -1947,6 +1949,8 @@ stuck is a read-only look at its `signature_requests` row: `last_error` says why
 ---
 
 ## 5. Where things stand (newest first)
+
+**2027-01-02. Fee wording, local only.** featreq-1af56ad9 is In Progress. New defaults apply when the corresponding field is used. The live Fees section uses individual fields. Use Open fee section to change that wording explicitly. No changes to live templates. See docs/plans/engagement-fee-wording.md.
 
 **2027-01-01. Send from Reviewed, local only.** The collapsed row confirms one invoice and its recipients through the existing owner send route. A list-only precondition checks the reviewed invoice before billing actions. No schema change, live sends or deployment. Prior Client Recap release verified against the October paid invoice, voice documents refreshed and featreq-13e35282 shipped.
 

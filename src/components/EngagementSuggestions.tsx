@@ -1,3 +1,4 @@
+import { defaultFeeWording, type FeeWording } from '../../lib/engagement-fee-wording.js'
 import { useState } from 'react'
 import { templateWarnings } from '../../lib/engagement-summary.js'
 import './EngagementTerms.css'
@@ -18,7 +19,8 @@ const suggestions: Record<string, [string, string]> = {
 const feeSentence = /{{\s*fee_sentence\s*}}/i
 const fee = /{{\s*fee\s*}}/i
 
-export function EngagementSuggestions({ sectionKey, title, body, box, setBody }: {
+export function EngagementSuggestions({ wording = defaultFeeWording, sectionKey, title, body, box, setBody }: {
+  wording?: FeeWording
   sectionKey: string
   title: string
   body: string
@@ -54,13 +56,14 @@ export function EngagementSuggestions({ sectionKey, title, body, box, setBody }:
       <p>Select the words to replace in the box above, or place the cursor where the new field belongs. Save the sections only after checking the result.</p>
       {choice?.[0] === 'payroll_scope' && <p>Choose both the Payroll group and the Payroll setup service to cover setup-only proposals.</p>}
       {extra && <p>Choose Always and use this field alone to omit the section when there are no optional services.</p>}
-      {fees && <p>Use itemized fees in place of existing fee lines. The monthly total already includes consulting, payroll processing and sales tax filing. Keep your payment terms and any separate filing charges.</p>}
+      {fees && <p>To change the default text for new drafts, open Fee wording above Engagement sections. Use itemized fees in place of existing fee lines. The monthly total already includes consulting, payroll processing and sales tax filing. Keep your payment terms and any separate filing charges.</p>}
       <div className="engagement-actions">
         {choice && <button className="ghost-action" type="button" onClick={() => insert(choice[0])}>{choice[1]}</button>}
         {fees && (
           <>
+            {!feeSentence.test(body) && <button className="ghost-action" type="button" onClick={() => insert('fee_sentence')}>Insert default fee sentence</button>}
             {feeSentence.test(body) ?
-              <button className="ghost-action" type="button" onClick={() => apply(body.replace(feeSentence, 'Our recurring fee is {{fee}}.'))}>Make fee sentence editable</button> :
+              <button className="ghost-action" type="button" onClick={() => apply(body.replace(feeSentence, () => wording.sentence))}>Make fee sentence editable</button> :
               <button className="ghost-action" type="button" onClick={() => insert('fee')}>Insert recurring fee</button>}
             <button className="ghost-action" type="button" onClick={() => insert('ad_hoc_rates')}>Ad-hoc minimums</button>
           </>
@@ -68,7 +71,7 @@ export function EngagementSuggestions({ sectionKey, title, body, box, setBody }:
         {prior && body === prior.after && <button type="button" className="ghost-action" onClick={() => { setBody(prior.before); setPrior(null) }}>Undo insertion</button>}
       </div>
       {fees && <p>Keep {'{{fee}}'} for the amount and period. Use this sentence only with a recurring fee. Find individual amounts in the full list of fields.</p>}
-      {preview && <p className="engagement-example"><strong>Example only</strong><br />{preview.replace(feeSentence, 'Our recurring fee is {{fee}}.').replace(fee, '$500.00 per month')}</p>}
+      {preview && <p className="engagement-example"><strong>Example only</strong><br />{preview.replace(feeSentence, () => wording.sentence).replace(fee, '$500.00 per month')}</p>}
     </details>
   )
 }

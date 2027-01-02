@@ -1,3 +1,4 @@
+import { FeeWordingSection } from './FeeWordingSection'
 import { EngagementSuggestions, FixedTermsWarning } from './EngagementSuggestions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CollapsibleSection, SaveBadge } from './SectionKit'
@@ -5,7 +6,7 @@ import { BoldBar, PlaceholderChipsToggle } from './letters/LetterEditorKit'
 import { engagementShortcut, insertPlaceholder, toggleFormat, unknownPlaceholderSentence } from './letters/letterEditing'
 import { listEngagementSectionsRequest, saveEngagementSectionsRequest } from '../lib/api'
 import type { SaveFlashState } from '../lib/useSaveFlash'
-import { ApiError, type EngagementSection, type EngagementSectionTrigger, type ProposalPricing } from '../lib/types'
+import { ApiError, type EngagementSection, type EngagementSectionTrigger, type FirmSettings, type ProposalPricing } from '../lib/types'
 import { placeholdersFor, retiredSentence, templateWarnings } from '../../lib/letter-template.js'
 import { PROPOSAL_GROUPS } from '../../lib/proposal-pricing.js'
 import { ENGAGEMENT_SECTION_TRIGGER_MAX } from '../../lib/engagement-sections.js'
@@ -136,7 +137,11 @@ function ServicePicker({ label, services, selected, disabled, onChange }: {
  * The `email` section is the cover email. Save all sends the whole
  * list; a section is never deleted, only switched off.
  */
-export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricing }) {
+export function EngagementSectionsSection({ pricing, onWordingSaved }: {
+  pricing: ProposalPricing
+  onWordingSaved?: (updated: FirmSettings) => void
+}) {
+  const [jumpToFees, setJumpToFees] = useState(false)
   const [rows, setRows] = useState<Row[] | null>(null)
   const [savedRows, setSavedRows] = useState<Row[] | null>(null)
   // The newest stamp the page loaded: sent with Save all so a library saved from another
@@ -246,8 +251,25 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
     }
   }
 
+  const fees = savedRows?.find(row => row.key === 'fees')
+  function showFees() {
+    if (!fees) return
+    setJumpToFees(true)
+    requestAnimationFrame(() => {
+      setJumpToFees(false)
+      const box = bodyRefs.current.get(fees.uid)
+      const target = box?.closest('[inert]') ? document.querySelector<HTMLButtonElement>('#engagement-library .section-lock-btn') : box
+      target?.scrollIntoView({ block: 'center' })
+      target?.focus({ preventScroll: true })
+    })
+  }
+
   return (
-    <CollapsibleSection kicker="Engagements" title="Engagement sections" lockable defaultCollapsed>
+    <>
+    {onWordingSaved && <FeeWordingSection saved={pricing.feeWording} onSaved={onWordingSaved}
+      section={fees} showFees={showFees} />}
+    <CollapsibleSection kicker="Engagements" title="Engagement sections" lockable defaultCollapsed
+      id="engagement-library" forceExpand={jumpToFees}>
       <p className="muted-text" style={{ marginTop: 0 }}>
         When you accept a proposal, its engagement letter is put together from these sections, in this order: each
         section goes in when it is set to Always, when the proposal has a service in one of its groups, or when the
@@ -437,7 +459,7 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
               />
             </div>
             <FixedTermsWarning body={row.body} />
-            <EngagementSuggestions sectionKey={row.key} title={row.title} body={row.body} box={box} setBody={setBody} />
+            <EngagementSuggestions wording={pricing.feeWording} sectionKey={row.key} title={row.title} body={row.body} box={box} setBody={setBody} />
             <PlaceholderChipsToggle
               placeholders={ENGAGEMENT_PLACEHOLDERS}
               fieldWord={`text of ${label}`}
@@ -489,5 +511,6 @@ export function EngagementSectionsSection({ pricing }: { pricing: ProposalPricin
         <SaveBadge state={saveState} />
       </div>
     </CollapsibleSection>
+    </>
   )
 }

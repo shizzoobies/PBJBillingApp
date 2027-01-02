@@ -72,6 +72,7 @@ export type ProposalService = {
 }
 
 export type ProposalPricing = {
+  feeWording?: import('./engagement-fee-wording.js').FeeWording
   rates: ProposalRates
   inputs: ProposalInput[]
   services: ProposalService[]
